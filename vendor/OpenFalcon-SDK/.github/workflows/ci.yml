@@ -1,0 +1,48 @@
+name: Cross-Platform CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  sdk-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build & typecheck SDK
+        run: |
+          pnpm build
+          pnpm typecheck
+          pnpm build:template
+
+      - name: Run unit tests (Win32 path & AMR verifier)
+        run: pnpm test
+
+      - name: Cross-platform CLI, spaced-path & Web Simulator smoke tests
+        run: node scripts/ci-smoke.mjs
+
+      - name: Upload built .amr artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: starter-strip-app-${{ runner.os }}
+          path: templates/starter-strip-app/dist/org.openpen.starter.amr

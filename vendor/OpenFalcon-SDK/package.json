@@ -1,0 +1,29 @@
+{
+  "name": "openfalcon-sdk-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Official TypeScript SDK, Strip-UI component library, Vite SFC compiler, and multi-device simulator CLI for OpenFalcon MiniApps.",
+  "license": "MIT",
+  "packageManager": "pnpm@11.28.2",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "pnpm --filter \"@openfalcon/*\" -r build",
+    "typecheck": "pnpm -r typecheck",
+    "build:template": "pnpm --filter starter-strip-app build",
+    "test": "node --test packages/cli/test/win32-compat.test.mjs",
+    "docs:gen-llms": "node scripts/gen-llms-txt.mjs",
+    "docs:dev": "node scripts/gen-llms-txt.mjs && vitepress dev docs",
+    "docs:build": "node scripts/gen-llms-txt.mjs && vitepress build docs",
+    "docs:preview": "vitepress preview docs",
+    "clean": "pnpm -r exec node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5",
+    "vitepress": "^1.6.4",
+    "vue-template-compiler": "^2.7.16"
+  }
+}

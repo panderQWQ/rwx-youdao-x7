@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OpenFalcon Strip Simulator</title>
+  <script type="importmap">__OF_IMPORT_MAP__</script>
+  <style>
+    :root {
+      --bg: #0b0d12;
+      --panel: #141821;
+      --border: #262c3a;
+      --text: #e6e8ee;
+      --muted: #98a0b3;
+      --primary: #8ab4f8;
+      --of-spx: 1px;
+      --of-rpx: 1px;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; height: 100%; width: 100%;
+      background: var(--bg); color: var(--text);
+      font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+      display: flex; flex-direction: column; overflow: hidden;
+    }
+    .topbar {
+      display: flex; align-items: center; gap: 10px; padding: 10px 16px;
+      background: var(--panel); border-bottom: 1px solid var(--border); flex-wrap: wrap;
+    }
+    .brand { font-weight: 700; font-size: 14px; color: #fff; margin-right: 6px; }
+    .pill {
+      font-size: 12px; padding: 4px 10px; border-radius: 999px;
+      background: #1d2330; border: 1px solid var(--border); color: var(--muted);
+    }
+    .pill.on { color: #9dd6a5; border-color: #2f5b38; background: #132518; }
+    .pill.warn { color: #f6b26b; border-color: #6b4822; background: #261a0e; }
+    select, input[type="text"], button {
+      background: #1c222e; color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 5px 10px; font-size: 12px; outline: none;
+    }
+    button { cursor: pointer; transition: background 0.15s; }
+    button:hover { background: #262f40; }
+    button.active { background: #1e3a5f; border-color: var(--primary); color: #fff; }
+    .stage {
+      flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      padding: 20px; gap: 14px; overflow: auto; position: relative;
+    }
+    .pen-bezel {
+      background: linear-gradient(145deg, #1b1e26, #0d0f14);
+      border: 2px solid #2b3140;
+      border-radius: 26px;
+      padding: 18px 34px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+      display: flex; align-items: center; justify-content: center;
+      transition: transform 0.25s ease;
+    }
+    .pen-bezel.flipped { transform: rotate(180deg); }
+    #of-viewport-wrap {
+      position: relative;
+      background: #000000;
+      border: 1px solid #222630;
+      border-radius: 10px;
+      overflow: hidden;
+      transform-origin: center center;
+    }
+    #of-viewport {
+      width: 100%; height: 100%;
+      background: #000000; color: #e6e8ee;
+      position: relative; overflow: hidden;
+      display: flex; flex-direction: column;
+      user-select: none;
+      font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    #of-viewport .of-box {
+      display: flex; flex-direction: column; position: relative;
+      box-sizing: border-box; border: 0 solid transparent; flex-shrink: 0; min-width: 0;
+    }
+    #of-viewport .of-text {
+      box-sizing: border-box; border: 0 solid transparent;
+      white-space: pre-wrap; word-break: break-word; line-height: 1.28; min-width: 0;
+    }
+    #of-viewport .of-scroller {
+      display: flex; position: relative; box-sizing: border-box;
+      border: 0 solid transparent; scrollbar-width: none; min-width: 0; min-height: 0;
+    }
+    #of-viewport .of-scroller::-webkit-scrollbar { display: none; }
+    #of-viewport .of-scroller-h { flex-direction: row; overflow-x: auto; overflow-y: hidden; cursor: grab; }
+    #of-viewport .of-scroller-v { flex-direction: column; overflow-y: auto; overflow-x: hidden; cursor: grab; }
+    #of-viewport .of-image { display: block; flex-shrink: 0; border: 0 solid transparent; pointer-events: none; }
+    #of-viewport .of-video { display: block; flex-shrink: 0; background: #000; border: 0 solid transparent; }
+    .media-bar {
+      display: none; align-items: center; gap: 8px; padding: 6px 12px;
+      border-radius: 999px; background: #141822; border: 1px solid #2b3244; font-size: 12px;
+    }
+    .media-bar.visible { display: flex; }
+    .media-bar .mc-title { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #e8ecf5; font-weight: 600; }
+    .media-bar .mc-meta { color: var(--muted); font-variant-numeric: tabular-nums; }
+    .media-bar button { padding: 3px 8px; font-size: 12px; border-radius: 6px; }
+    #of-overflow-layer {
+      position: absolute; inset: 0; pointer-events: none; z-index: 95;
+    }
+    .ov-box {
+      position: absolute; border: 1.5px dashed #ff4081; background: rgba(255, 64, 129, 0.12);
+    }
+    #of-toast {
+      position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);
+      background: rgba(34, 38, 48, 0.94); color: #fff; border: 1px solid #3c4355;
+      padding: 6px 14px; border-radius: 999px; font-size: 12px;
+      pointer-events: none; opacity: 0; transition: opacity 0.2s; z-index: 120;
+    }
+    #of-toast.show { opacity: 1; }
+    #of-ime-modal {
+      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.72);
+      display: none; align-items: center; justify-content: center; z-index: 999;
+    }
+    #of-ime-modal.open { display: flex; }
+    .ime-card {
+      width: 440px; max-width: 92vw; background: #181c26; border: 1px solid #333b4d;
+      border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 12px;
+    }
+    .ime-card input { width: 100%; font-size: 15px; padding: 9px 12px; background: #0f1218; }
+    .ime-actions { display: flex; justify-content: flex-end; gap: 8px; }
+    .console-pane {
+      height: 175px; background: #0f1218; border-top: 1px solid var(--border);
+      display: flex; flex-direction: column;
+    }
+    .console-pane.collapsed { height: 32px; }
+    .console-bar {
+      height: 32px; padding: 0 14px; display: flex; align-items: center; justify-content: space-between;
+      background: var(--panel); border-bottom: 1px solid var(--border); font-size: 12px; cursor: pointer;
+    }
+    .console-list {
+      flex: 1; overflow-y: auto; padding: 6px 14px; font-family: ui-monospace, Consolas, monospace; font-size: 12px;
+    }
+    .log-row { padding: 2px 0; border-bottom: 1px solid rgba(255,255,255,0.04); }
+    .log-E { color: #ff7b72; }
+    .log-W { color: #f2cc60; }
+    .log-I { color: #b8c0d2; }
+    .scan-bar { display: flex; align-items: center; gap: 6px; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <span class="brand">OpenFalcon Web 模拟器</span>
+    <select id="sel-preset"></select>
+    <select id="sel-zoom">
+      <option value="1">100%</option>
+      <option value="1.25">125%</option>
+      <option value="0.8">80%</option>
+    </select>
+    <button id="btn-flip">180° 握笔翻转</button>
+    <button id="btn-evict">模拟 128MB 驱逐</button>
+    <button id="btn-ov" class="active">DOM 越界检测</button>
+    <button id="btn-reload">热重载</button>
+    <div class="scan-bar">
+      <input id="inp-scan" type="text" placeholder="模拟笔尖扫描词句..." value="dictionary" style="width:150px;" />
+      <button id="btn-scan">触发扫描</button>
+    </div>
+    <button id="btn-sim-intent" type="button" title="模拟文件管理器以 storage://Documents/ 打开文件">模拟打开文档(Intent)</button>
+    <input id="inp-intent-file" type="file" style="display:none;" />
+    <span id="pill-wake" class="pill">常亮: 关</span>
+    <span id="pill-ov" class="pill on">越界: 0</span>
+    <span id="pill-sse" class="pill on">热重载已连接</span>
+  </div>
+
+  <div class="stage">
+    <div id="pen-bezel" class="pen-bezel">
+      <div id="of-viewport-wrap">
+        <div id="of-viewport"></div>
+        <div id="of-overflow-layer"></div>
+        <div id="of-toast"></div>
+      </div>
+    </div>
+    <div id="media-center-bar" class="media-bar">
+      <span style="color:#8ab4f8;font-weight:700;">控制中心</span>
+      <span id="mc-title" class="mc-title">未在播放</span>
+      <span id="mc-meta" class="mc-meta">00:00</span>
+      <button id="mc-prev" type="button" title="上一曲">⏮</button>
+      <button id="mc-toggle" type="button" title="播放/暂停">⏯</button>
+      <button id="mc-next" type="button" title="下一曲">⏭</button>
+      <button id="mc-stop" type="button" title="停止">⏹</button>
+    </div>
+    <div id="stage-hint" style="font-size:12px;color:var(--muted);"></div>
+  </div>
+
+  <div id="console-pane" class="console-pane">
+    <div id="console-toggle" class="console-bar">
+      <span>运行时日志与诊断 (<span id="log-count">0</span>)</span>
+      <div style="display:flex;gap:8px;">
+        <button id="btn-clear-logs" type="button">清空</button>
+        <span id="console-chevron">收起</span>
+      </div>
+    </div>
+    <div id="console-list" class="console-list"></div>
+  </div>
+
+  <div id="of-ime-modal">
+    <div class="ime-card">
+      <div style="font-weight:700;font-size:14px;">OpenFalcon 模拟输入法 (Promise openIme)</div>
+      <div id="ime-sub" style="font-size:12px;color:var(--muted);"></div>
+      <input id="ime-input" type="text" />
+      <div class="ime-actions">
+        <button id="ime-cancel">取消</button>
+        <button id="ime-confirm" class="active">确定输入</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/__of_sim__/vue.js"></script>
+  <script src="/__of_sim__/runtime.js"></script>
+  <script>
+    (function () {
+      var BOOT = __OF_BOOT_DATA__;
+      var presets = BOOT.presets;
+      var curPreset = BOOT.preset;
+      var showOv = true;
+      var flipped = false;
+      var zoom = 1;
+
+      var selPreset = document.getElementById("sel-preset");
+      Object.keys(presets).forEach(function (k) {
+        var opt = document.createElement("option");
+        opt.value = k;
+        opt.textContent = presets[k].shortModel + " (" + presets[k].width + "×" + presets[k].height + " · " + presets[k].tier.toUpperCase() + ")";
+        if (k === curPreset.id) opt.selected = true;
+        selPreset.appendChild(opt);
+      });
+
+      function applyViewportGeometry(p) {
+        curPreset = p;
+        var designH = (BOOT.manifest.openfalcon && BOOT.manifest.openfalcon.designHeight) || 240;
+        var spxPx = p.height / designH;
+        var rpxPx = p.width / 750;
+        document.documentElement.style.setProperty("--of-spx", spxPx + "px");
+        document.documentElement.style.setProperty("--of-rpx", rpxPx + "px");
+        var wrap = document.getElementById("of-viewport-wrap");
+        wrap.style.width = p.width + "px";
+        wrap.style.height = p.height + "px";
+        wrap.style.transform = "scale(" + zoom + ")";
+        document.getElementById("stage-hint").textContent =
+          BOOT.manifest.appName + " (" + BOOT.manifest.appid + ") · " + p.deviceModel + " · 1spx = " + spxPx.toFixed(3) + "px";
+      }
+
+      // Mouse drag scrolling on .of-scroller-h and .of-scroller-v
+      var dragEl = null, dragHoriz = true, dragStartX = 0, dragStartY = 0, dragScrollLeft = 0, dragScrollTop = 0, dragged = false;
+      var vpEl = document.getElementById("of-viewport");
+      vpEl.addEventListener("mousedown", function (e) {
+        var sc = e.target && e.target.closest ? e.target.closest(".of-scroller-h, .of-scroller-v") : null;
+        if (!sc) return;
+        dragEl = sc;
+        dragHoriz = sc.classList.contains("of-scroller-h");
+        dragStartX = e.clientX;
+        dragStartY = e.clientY;
+        dragScrollLeft = sc.scrollLeft;
+        dragScrollTop = sc.scrollTop;
+        dragged = false;
+      });
+      window.addEventListener("mousemove", function (e) {
+        if (!dragEl) return;
+        var flipSign = document.getElementById("bezel").classList.contains("flipped") ? -1 : 1;
+        var dx = (e.clientX - dragStartX) * flipSign;
+        var dy = (e.clientY - dragStartY) * flipSign;
+        if (dragHoriz) {
+          if (Math.abs(dx) > 5) dragged = true;
+          if (dragged) dragEl.scrollLeft = dragScrollLeft - dx;
+        } else {
+          if (Math.abs(dy) > 5) dragged = true;
+          if (dragged) dragEl.scrollTop = dragScrollTop - dy;
+        }
+      });
+      window.addEventListener("mouseup", function () { dragEl = null; });
+      vpEl.addEventListener("click", function (e) {
+        if (dragged) { e.stopPropagation(); e.preventDefault(); dragged = false; }
+      }, true);
+
+      // Game canvas multi-touch & keyboard buttonEvent bridge
+      var activeCanvasTouch = null;
+      var pinnedFinger2 = null;
+      function makeSimTouchPoint(canvasEl, clientX, clientY, identifier) {
+        var r = canvasEl.getBoundingClientRect();
+        var scaleX = r.width > 0 ? (canvasEl.width || r.width) / r.width : 1;
+        var scaleY = r.height > 0 ? (canvasEl.height || r.height) / r.height : 1;
+        var lx = (clientX - r.left) * scaleX;
+        var ly = (clientY - r.top) * scaleY;
+        return { identifier: identifier, clientX: lx, clientY: ly, pageX: lx, pageY: ly, screenX: lx, screenY: ly };
+      }
+      function dispatchCanvasTouch(canvasEl, type, changedPt) {
+        var touches = [];
+        if (activeCanvasTouch && (type !== "touchend" || changedPt.identifier !== 0)) touches.push(activeCanvasTouch);
+        if (pinnedFinger2 && (type !== "touchend" || changedPt.identifier !== 1)) touches.push(pinnedFinger2);
+        var ev = new CustomEvent(type, { bubbles: true, cancelable: true });
+        ev.touches = touches;
+        ev.targetTouches = touches;
+        ev.changedTouches = [changedPt];
+        ev.clientX = changedPt.clientX;
+        ev.clientY = changedPt.clientY;
+        ev.identifier = changedPt.identifier;
+        canvasEl.dispatchEvent(ev);
+      }
+      vpEl.addEventListener("mousedown", function (e) {
+        var c = e.target && e.target.tagName === "CANVAS" ? e.target : null;
+        if (!c) return;
+        if (e.altKey) {
+          if (pinnedFinger2) {
+            var rel2 = pinnedFinger2;
+            pinnedFinger2 = null;
+            dispatchCanvasTouch(c, "touchend", rel2);
+          } else {
+            pinnedFinger2 = makeSimTouchPoint(c, e.clientX, e.clientY, 1);
+            dispatchCanvasTouch(c, "touchstart", pinnedFinger2);
+          }
+          return;
+        }
+        activeCanvasTouch = makeSimTouchPoint(c, e.clientX, e.clientY, 0);
+        activeCanvasTouch._canvas = c;
+        dispatchCanvasTouch(c, "touchstart", activeCanvasTouch);
+      });
+      window.addEventListener("mousemove", function (e) {
+        if (!activeCanvasTouch || !activeCanvasTouch._canvas) return;
+        var c = activeCanvasTouch._canvas;
+        var pt = makeSimTouchPoint(c, e.clientX, e.clientY, 0);
+        pt._canvas = c;
+        activeCanvasTouch = pt;
+        dispatchCanvasTouch(c, "touchmove", pt);
+      });
+      window.addEventListener("mouseup", function (e) {
+        if (!activeCanvasTouch || !activeCanvasTouch._canvas) return;
+        var c = activeCanvasTouch._canvas;
+        var pt = makeSimTouchPoint(c, e.clientX, e.clientY, 0);
+        activeCanvasTouch = null;
+        dispatchCanvasTouch(c, "touchend", pt);
+      });
+      var SIM_KEY_CODES = {
+        ArrowLeft: "LEFT", KeyA: "LEFT", ArrowRight: "RIGHT", KeyD: "RIGHT",
+        ArrowUp: "UP", KeyW: "UP", ArrowDown: "DOWN", KeyS: "DOWN",
+        Space: "PEN_TIP", KeyJ: "PEN_TIP", KeyK: "PEN_BTN", Enter: "PEN_BTN", Escape: "BACK"
+      };
+      function forwardSimKey(e, down) {
+        var ae = document.activeElement;
+        if (ae && (ae.id === "ime-input" || ae.id === "inp-scan")) return;
+        if (down && e.repeat) return;
+        var mapped = SIM_KEY_CODES[e.code] || SIM_KEY_CODES[e.key];
+        if (!mapped) return;
+        if (window.$falcon && typeof window.$falcon.trigger === "function") {
+          window.$falcon.trigger("buttonEvent", { key: mapped, action: down ? 1 : 0 });
+        }
+      }
+      window.addEventListener("keydown", function (e) { forwardSimKey(e, true); });
+      window.addEventListener("keyup", function (e) { forwardSimKey(e, false); });
+
+      var consoleList = document.getElementById("console-list");
+      var logCountEl = document.getElementById("log-count");
+      var toastTimer = null;
+      function showToast(msg) {
+        var t = document.getElementById("of-toast");
+        t.textContent = msg;
+        t.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () { t.classList.remove("show"); }, 2200);
+      }
+
+      function renderOverflow(list) {
+        var layer = document.getElementById("of-overflow-layer");
+        var pill = document.getElementById("pill-ov");
+        pill.textContent = "越界: " + list.length;
+        pill.className = "pill " + (list.length > 0 ? "warn" : "on");
+        layer.innerHTML = "";
+        if (!showOv) return;
+        list.forEach(function (o) {
+          var div = document.createElement("div");
+          div.className = "ov-box";
+          div.style.left = Math.max(0, o.x) + "px";
+          div.style.top = Math.max(0, o.y) + "px";
+          div.style.width = Math.max(4, Math.min(curPreset.width, o.w)) + "px";
+          div.style.height = Math.max(4, Math.min(curPreset.height, o.h)) + "px";
+          layer.appendChild(div);
+        });
+      }
+
+      window.__OF_SIM__.hooks = {
+        onEvent: function (type, detail) {
+          if (type === "toast") showToast(detail);
+          else if (type === "wakelock") {
+            var pw = document.getElementById("pill-wake");
+            pw.textContent = detail ? "常亮: 开" : "常亮: 关";
+            pw.className = "pill " + (detail ? "on" : "");
+          } else if (type === "mediaSession") {
+            var bar = document.getElementById("media-center-bar");
+            if (bar) {
+              var ms = detail || {};
+              bar.classList.toggle("visible", !!ms.active);
+              document.getElementById("mc-title").textContent =
+                (ms.title || ms.appName || "媒体会话") + (ms.artist ? " · " + ms.artist : "");
+              var pSec = Math.floor((ms.positionMs || 0) / 1000);
+              var dSec = Math.floor((ms.durationMs || 0) / 1000);
+              var stTxt = (ms.playing && !ms.paused) ? "播放中" : (ms.paused ? "已暂停" : "就绪");
+              document.getElementById("mc-meta").textContent =
+                stTxt + " · " + pSec + "s" + (dSec > 0 ? " / " + dSec + "s" : "");
+            }
+          } else if (type === "overflow") {
+            renderOverflow(detail || []);
+          } else if (type === "log") {
+            var row = document.createElement("div");
+            row.className = "log-row log-" + (detail.level || "I");
+            row.textContent = "[" + detail.level + "] " + detail.message;
+            consoleList.appendChild(row);
+            consoleList.scrollTop = consoleList.scrollHeight;
+            logCountEl.textContent = String(consoleList.children.length);
+          }
+        },
+        openIme: function (opts) {
+          return new Promise(function (resolve) {
+            var modal = document.getElementById("of-ime-modal");
+            var inp = document.getElementById("ime-input");
+            var sub = document.getElementById("ime-sub");
+            sub.textContent = "inputType=" + (opts.inputType || "text") + " · mode=" + (opts.keyboardMode || "default");
+            inp.value = opts.text || "";
+            inp.placeholder = opts.placeholder || "输入内容...";
+            modal.classList.add("open");
+            inp.focus();
+            function cleanup() {
+              modal.classList.remove("open");
+              document.getElementById("ime-confirm").onclick = null;
+              document.getElementById("ime-cancel").onclick = null;
+            }
+            document.getElementById("ime-confirm").onclick = function () {
+              var val = inp.value;
+              cleanup();
+              resolve({ confirmed: true, text: val });
+            };
+            document.getElementById("ime-cancel").onclick = function () {
+              cleanup();
+              resolve({ confirmed: false, text: opts.text || "" });
+            };
+          });
+        },
+        pickIntentFile: function () {
+          return new Promise(function (resolve) {
+            var inp = document.getElementById("inp-intent-file");
+            if (!inp) {
+              resolve({ ok: true, targetAppId: "org.openpen.sim.files", uri: "storage://Documents/sample-novel.txt", uriScope: "storage", fileName: "sample-novel.txt", mimeType: "text/plain" });
+              return;
+            }
+            inp.value = "";
+            inp.onchange = function () {
+              var f = inp.files && inp.files[0];
+              inp.onchange = null;
+              if (!f) {
+                resolve({ ok: false, canceled: true, code: "CANCELED" });
+                return;
+              }
+              var reader = new FileReader();
+              reader.onload = function () {
+                var uri = "storage://Documents/" + f.name;
+                window.__OF_SIM_WRITE_PUBLIC_FILE__(uri, new Uint8Array(reader.result));
+                resolve({ ok: true, targetAppId: "org.openpen.sim.files", uri: uri, uriScope: "storage", fileName: f.name, mimeType: f.type || "application/octet-stream" });
+              };
+              reader.readAsArrayBuffer(f);
+            };
+            inp.click();
+          });
+        },
+      };
+
+      selPreset.onchange = function () {
+        var next = presets[selPreset.value];
+        if (!next) return;
+        applyViewportGeometry(next);
+        window.__OF_SIM_SET_PRESET__(next);
+      };
+      document.getElementById("sel-zoom").onchange = function (e) {
+        zoom = Number(e.target.value) || 1;
+        document.getElementById("of-viewport-wrap").style.transform = "scale(" + zoom + ")";
+      };
+      document.getElementById("btn-flip").onclick = function () {
+        flipped = !flipped;
+        document.getElementById("pen-bezel").classList.toggle("flipped", flipped);
+        document.getElementById("btn-flip").classList.toggle("active", flipped);
+      };
+      document.getElementById("btn-ov").onclick = function () {
+        showOv = !showOv;
+        document.getElementById("btn-ov").classList.toggle("active", showOv);
+        window.__OF_NATIVE_MODULES__.openfalcon.inspectAppDom();
+      };
+      document.getElementById("btn-evict").onclick = function () {
+        window.__OF_SIM_EVICT_TEST__();
+      };
+      document.getElementById("btn-reload").onclick = function () { location.reload(); };
+      document.getElementById("btn-scan").onclick = function () {
+        window.__OF_SIM_TRIGGER_SCAN__(document.getElementById("inp-scan").value);
+      };
+      document.getElementById("btn-sim-intent").onclick = function () {
+        window.__OF_SIM_INJECT_INTENT__({
+          action: "view",
+          uri: "storage://Documents/sample-novel.txt",
+          uriScope: "storage",
+          fileName: "sample-novel.txt",
+          title: "三体节选 (MTP 公共存储)",
+          mimeType: "text/plain",
+        });
+      };
+      ["prev", "toggle", "next", "stop"].forEach(function (act) {
+        var btn = document.getElementById("mc-" + act);
+        if (btn) {
+          btn.onclick = function () {
+            window.__OF_NATIVE_MODULES__.openfalcon.dispatchMediaControl(act === "prev" ? "previous" : act, 0);
+          };
+        }
+      });
+      document.getElementById("btn-clear-logs").onclick = function (e) {
+        e.stopPropagation();
+        consoleList.innerHTML = "";
+        logCountEl.textContent = "0";
+      };
+      document.getElementById("console-toggle").onclick = function () {
+        var p = document.getElementById("console-pane");
+        p.classList.toggle("collapsed");
+        document.getElementById("console-chevron").textContent = p.classList.contains("collapsed") ? "展开" : "收起";
+      };
+
+      // SSE hot-reload
+      var evSrc = new EventSource("/__of_sim__/events");
+      evSrc.addEventListener("reload", function () { location.reload(); });
+      evSrc.onerror = function () {
+        var ps = document.getElementById("pill-sse");
+        ps.textContent = "热重载断开";
+        ps.className = "pill warn";
+      };
+
+      applyViewportGeometry(curPreset);
+      window.__OF_SIM_BOOT__(BOOT);
+    })();
+  </script>
+</body>
+</html>

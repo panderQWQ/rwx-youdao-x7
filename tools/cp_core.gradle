@@ -1,0 +1,13 @@
+allprojects {
+    afterEvaluate {
+        if (path == ":core") {
+            tasks.register("dumpRuntimeCp") {
+                doLast {
+                    def f = new File("/home/pyx20130316/Desktop/miniapp/rwx-port/tools/core_cp.txt")
+                    configurations.runtimeClasspath.files.each { f.append(it.absolutePath + "\n") }
+                    println "wrote " + configurations.runtimeClasspath.files.size() + " entries"
+                }
+            }
+        }
+    }
+}

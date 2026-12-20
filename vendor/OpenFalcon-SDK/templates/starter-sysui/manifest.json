@@ -1,0 +1,20 @@
+{
+  "appName": "极简控制中心",
+  "appid": "org.openpen.starter-sysui",
+  "version": "1.0.0",
+  "icon": "",
+  "props": {
+    "addDesktop": false
+  },
+  "openfalcon": {
+    "role": "sysui",
+    "sysui": {
+      "shade": "index",
+      "tasks": "tasks"
+    },
+    "minApiLevel": 1,
+    "designHeight": 240,
+    "permissions": ["shell.sysui", "shell.launcher"],
+    "openSource": true
+  }
+}

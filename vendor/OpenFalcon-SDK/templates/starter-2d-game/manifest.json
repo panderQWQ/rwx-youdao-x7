@@ -1,0 +1,14 @@
+{
+  "appName": "Strip Defender 2D",
+  "appid": "org.openpen.starter-2d-game",
+  "version": "1.0.0",
+  "icon": "",
+  "openfalcon": {
+    "minApiLevel": 1,
+    "designHeight": 240,
+    "immersive": true,
+    "openSource": true,
+    "requires": ["canvas.2d"],
+    "optionalCapabilities": ["input.multitouch", "audio.sfx", "game.immersive"]
+  }
+}

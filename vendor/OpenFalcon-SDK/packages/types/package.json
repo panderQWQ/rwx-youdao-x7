@@ -1,0 +1,20 @@
+{
+  "name": "@openfalcon/types",
+  "version": "0.1.0",
+  "description": "TypeScript definitions for OpenFalcon MiniApp runtime, Strip-UI styles, virtual URIs, and manifest schema.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  }
+}

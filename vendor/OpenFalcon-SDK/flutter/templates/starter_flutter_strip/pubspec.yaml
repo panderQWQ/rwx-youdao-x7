@@ -1,0 +1,17 @@
+name: starter_flutter_strip
+description: OpenFalcon Flutter v1 Sidecar pure-black 240spx showcase MiniApp.
+version: 1.0.0+1
+publish_to: none
+
+environment:
+  sdk: ">=3.5.0 <4.0.0"
+  flutter: ">=3.24.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  openfalcon_flutter:
+    path: ../../packages/openfalcon_flutter
+
+flutter:
+  uses-material-design: false

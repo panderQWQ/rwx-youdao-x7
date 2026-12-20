@@ -1,0 +1,24 @@
+{
+  "name": "starter-strip-app",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "falcon dev",
+    "dev:r3": "falcon dev --profile r3",
+    "dev:p5": "falcon dev --profile p5",
+    "build": "vite build",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@openfalcon/sdk": "workspace:*",
+    "@openfalcon/ui": "workspace:*"
+  },
+  "devDependencies": {
+    "@openfalcon/cli": "workspace:*",
+    "@openfalcon/types": "workspace:*",
+    "@openfalcon/vite-plugin": "workspace:*",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5"
+  }
+}

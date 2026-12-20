@@ -1,0 +1,14 @@
+node_modules/
+dist/
+*.amr
+*.tsbuildinfo
+.DS_Store
+*.log
+.dart_tool/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+flutter/templates/**/pubspec.lock
+docs/.vitepress/cache/
+docs/public/llms.txt
+docs/public/llms-full.txt

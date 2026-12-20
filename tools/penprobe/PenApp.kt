@@ -1,0 +1,164 @@
+// 笔上「原版界面」：用 desktop 模块的 installApp() 拉起原版 AppSession
+// （AppUiController / GameLaunchController / ActionRouter / FrameLoopInstaller 全在），
+// Compose 界面用 ImageComposeScene 离屏渲染，游戏画面继续走 SkiaGameSession.renderInto。
+package penprobe
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.unit.Density
+import io.github.rwx.app.AppAction
+import io.github.rwx.app.AppOptions
+import io.github.rwx.app.AppSession
+import io.github.rwx.app.FrameScheduler
+import io.github.rwx.app.GameFramePresenter
+import io.github.rwx.app.installApp
+import io.github.rwx.geometry.Viewport
+import io.github.rwx.ui.ComposeOverlayContent
+import io.github.rwx.ui.model.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
+import java.util.concurrent.Executors
+
+object PenApp {
+    @JvmStatic private var session: AppSession? = null
+    @JvmStatic private var scene: ImageComposeScene? = null
+    @JvmStatic private var w = 0
+    @JvmStatic private var h = 0
+    @JvmStatic private var tick: (() -> Unit)? = null
+    @JvmStatic private var frameNanos = 0L
+    @JvmStatic private var composeState: io.github.rwx.ui.AppUiState? = null
+    // Compose 的 SnapshotStateObserver 要求 measure/layout/draw 都在同一个线程：
+    // 用单线程 dispatcher 给 ImageComposeScene 当 context。
+    @JvmStatic private val composeExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "pen-compose").apply { isDaemon = true }
+    }
+    @JvmStatic private val composeDispatcher = composeExecutor.asCoroutineDispatcher()
+
+    private fun <T> onCompose(block: () -> T): T = composeExecutor.submit(java.util.concurrent.Callable { block() }).get()
+
+    private val scheduler = object : FrameScheduler {
+        override fun start(tick: () -> Unit) { PenApp.tick = tick }
+        override fun stop() { tick = null }
+    }
+
+    @JvmStatic
+    fun init(width: Int, height: Int, options: AppOptions) {
+        w = width; h = height
+        session = installApp(
+            viewportProvider = { Viewport(w, h) },
+            scheduler = scheduler,
+            presenter = GameFramePresenter { },
+            options = options,
+            onQuit = {},
+        )
+        scene = ImageComposeScene(width, height, Density(1f), composeDispatcher) {
+            AppContent()
+        }
+    }
+
+    @Composable
+    private fun AppContent() {
+        val s = session ?: return
+        val state by s.uiState.collectAsState()
+        composeState = state
+        ComposeOverlayContent(
+            state = state,
+            onMenuAction = { s.dispatch(AppAction.Menu(it)) },
+            onSettingsAction = { s.dispatch(AppAction.Settings(it)) },
+            onBack = { s.dispatch(AppAction.Back) },
+            onLevelSelectAction = { r, a -> s.dispatch(AppAction.LevelSelect(r, a)) },
+            onPauseAction = { s.dispatch(AppAction.Pause(it)) },
+            onMultiplayerAction = { k, r, a -> s.dispatch(AppAction.Multiplayer(k, r, a)) },
+            onBattleRoomAction = { r, a -> s.dispatch(AppAction.BattleRoom(r, a)) },
+            onDialogAction = { r, a -> s.dispatch(AppAction.Dialog(r, a)) },
+            onLoadingCancel = { s.dispatch(AppAction.LoadingCancel(it)) },
+            onModsAction = { r, a -> s.dispatch(AppAction.Mods(r, a)) },
+            onResourceBrowserAction = { r, a -> s.dispatch(AppAction.ResourceBrowser(r, a)) },
+            onReplaySelectAction = { r, a -> s.dispatch(AppAction.ReplaySelect(r, a)) },
+            onModWindowAction = { r, a -> s.dispatch(AppAction.ModWindow(r, a)) },
+            onGameInput = { s.dispatch(AppAction.GameInput(it)) },
+        )
+    }
+
+    @JvmStatic
+    fun state(): io.github.rwx.ui.AppUiState? = session?.uiState?.value
+
+    @JvmStatic
+    fun hasTick(): Boolean = tick != null
+
+    @JvmStatic
+    fun enableCompose(enabled: Boolean) {
+        session?.setComposeUiEnabled(enabled)
+    }
+
+    /** 每帧：先驱动原版帧驱动（screenPresenter / updateFrame / setGameVisible 等），再渲染 Compose。 */
+    @JvmStatic
+    fun tickFrame(nanos: Long) {
+        frameNanos = nanos
+        tick?.invoke()
+    }
+
+    /** 是否应该把触摸交给 Compose 界面（界面可见时）。 */
+    @JvmStatic
+    fun overlayVisible(): Boolean = session?.uiState?.value?.showComposeOverlay == true
+
+    @JvmStatic
+    fun touch(phase: Int, x: Float, y: Float) {
+        val sc = scene ?: return
+        val type = when (phase) {
+            0 -> PointerEventType.Press
+            1 -> PointerEventType.Move
+            2 -> PointerEventType.Release
+            else -> PointerEventType.Release
+        }
+        // 必须把指针类型标成 Touch：默认是 Mouse，horizontalScroll 只认触摸/滚轮，
+        // 鼠标拖拽滑动列表不会动（实测：Touch → scroll 263，Mouse → 0）。
+        onCompose { sc.sendPointerEvent(type, Offset(x, y), type = PointerType.Touch) }
+    }
+
+    /** 把 Compose 渲染出的图像画到游戏帧缓冲的 Canvas 上（叠在游戏画面之上）。 */
+    @JvmStatic
+    var debugOverlayPath: String? = null
+
+    @JvmStatic
+    fun renderOverlay(canvas: org.jetbrains.skia.Canvas) {
+        val sc = scene ?: return
+        // ImageComposeScene 的 measure/layout/draw 必须在同一个线程（它就是自己那个 compose 线程）
+        val image = onCompose { sc.render(frameNanos) }
+        try {
+            canvas.drawImage(image, 0f, 0f)
+            val p = debugOverlayPath
+            if (p != null) {
+                val data = image.encodeToData(org.jetbrains.skia.EncodedImageFormat.PNG)
+                if (data != null) java.io.File(p).writeBytes(data.bytes)
+                debugOverlayPath = null
+            }
+        } finally {
+            image.close()
+        }
+    }
+
+
+    /** GLES 路径：把 Compose 覆盖层直接画到 SHM 裸地址（BGRA raster surface）。 */
+    @JvmStatic
+    fun renderOverlayToAddr(addr: Long, w: Int, h: Int, stride: Int) {
+        if (addr == 0L) return
+        val info = org.jetbrains.skia.ImageInfo(w, h,
+            org.jetbrains.skia.ColorType.BGRA_8888,
+            org.jetbrains.skia.ColorAlphaType.PREMUL, null)
+        val surf = org.jetbrains.skia.Surface.makeRasterDirect(info, addr, stride)
+        renderOverlay(surf.canvas)
+        surf.close()
+    }
+
+    @JvmStatic
+    fun close() {
+        scene?.close(); scene = null
+        session?.close(); session = null
+    }
+}

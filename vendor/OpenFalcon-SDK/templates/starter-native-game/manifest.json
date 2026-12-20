@@ -1,0 +1,12 @@
+{
+  "appName": "Native Strip Arena",
+  "appid": "org.openpen.starter-native-game",
+  "version": "1.0.0",
+  "icon": "",
+  "openfalcon": {
+    "runtime": "native-game-v1",
+    "minApiLevel": 3,
+    "immersive": true,
+    "requires": ["runtime.native_game.v1", "input.multitouch", "game.immersive"]
+  }
+}

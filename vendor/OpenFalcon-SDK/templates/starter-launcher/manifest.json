@@ -1,0 +1,16 @@
+{
+  "appName": "极简三方桌面",
+  "appid": "org.openpen.starter-launcher",
+  "version": "1.0.0",
+  "icon": "",
+  "props": {
+    "addDesktop": false
+  },
+  "openfalcon": {
+    "role": "launcher",
+    "minApiLevel": 1,
+    "designHeight": 240,
+    "permissions": ["shell.launcher"],
+    "openSource": true
+  }
+}

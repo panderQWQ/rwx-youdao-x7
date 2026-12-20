@@ -1,0 +1,22 @@
+{
+  "name": "@openfalcon/cli",
+  "version": "0.1.0",
+  "description": "Command-line toolkit for OpenFalcon MiniApps: multi-device strip simulator (R3/X3S/P5/X7P), live-reload dev runner, .amr packager, and UI inspector.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "falcon": "./bin/falcon.js"
+  },
+  "files": ["bin", "dist", "assets"],
+  "dependencies": {
+    "@openfalcon/types": "workspace:*",
+    "@openfalcon/vite-plugin": "workspace:*",
+    "vite": "^6.0.5"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  }
+}

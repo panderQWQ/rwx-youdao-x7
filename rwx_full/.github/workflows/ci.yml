@@ -1,0 +1,259 @@
+name: Build and release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: release-build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-desktop:
+    name: Desktop ${{ matrix.platform_id }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            platform_id: linux-x64
+          - runner: windows-latest
+            platform_id: windows-x64
+          - runner: macos-15-intel
+            platform_id: macos-x64
+          - runner: macos-latest
+            platform_id: macos-arm64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+
+      - name: Ensure Gradle wrapper is executable
+        if: runner.os != 'Windows'
+        run: chmod +x ./gradlew
+
+      - name: Resolve release version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="$(sed -n 's/^version=//p' gradle.properties)"
+          fi
+          echo "RWX_VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Build Compose desktop distribution
+        shell: bash
+        run: |
+          ./gradlew --no-daemon \
+            -Pversion="$RWX_VERSION" \
+            :desktop:test \
+            :desktop:packageDistributionForCurrentOS
+
+      - name: Stage desktop artifacts
+        shell: bash
+        run: |
+          mkdir -p desktop-artifacts
+          BIN=desktop/build/compose/binaries
+          OUT="$GITHUB_WORKSPACE/desktop-artifacts"
+          PLAT="${{ matrix.platform_id }}"
+          VER="$RWX_VERSION"
+          find "$BIN" -type f \( -iname '*.deb' -o -iname '*.rpm' -o -iname '*.dmg' -o -iname '*.exe' -o -iname '*.AppImage' \) -not -path "$BIN/main/app/*" -print0 | while IFS= read -r -d '' f; do
+            base="$(basename "$f")"
+            raw_ext="${base##*.}"
+            low_ext="$(printf '%s' "$raw_ext" | tr '[:upper:]' '[:lower:]')"
+            if [ "$low_ext" = "appimage" ]; then ext="AppImage"; else ext="$low_ext"; fi
+            dest="$OUT/RWX-$VER-$PLAT.$ext"
+            if [ -e "$dest" ]; then
+              i=2
+              while [ -e "$OUT/RWX-$VER-$PLAT-$i.$ext" ]; do i=$((i+1)); done
+              dest="$OUT/RWX-$VER-$PLAT-$i.$ext"
+            fi
+            cp "$f" "$dest"
+          done
+          ls -lh desktop-artifacts
+
+      - name: Upload desktop artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: RWX-${{ matrix.platform_id }}
+          path: desktop-artifacts/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload desktop failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: diagnostics-${{ matrix.platform_id }}
+          path: |
+            desktop/build/compose/**
+            desktop/build/reports/**
+            build/reports/**
+            hs_err_pid*.log
+          if-no-files-found: warn
+          retention-days: 14
+
+  build-android:
+    name: Android release
+    runs-on: ubuntu-latest
+    env:
+      SIGNING_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      SIGNING_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      SIGNING_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      SIGNING_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+
+      - name: Ensure Gradle wrapper is executable
+        run: chmod +x ./gradlew
+
+      - name: Resolve release version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="$(sed -n 's/^version=//p' gradle.properties)"
+          fi
+          echo "RWX_VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Validate Android signing configuration
+        shell: bash
+        run: |
+          test -n "$SIGNING_KEYSTORE_BASE64"
+          test -n "$SIGNING_KEYSTORE_PASSWORD"
+          test -n "$SIGNING_KEY_ALIAS"
+          test -n "$SIGNING_KEY_PASSWORD"
+
+      - name: Restore Android signing keystore
+        shell: bash
+        run: |
+          keystore="$RUNNER_TEMP/rwx-android-signing.p12"
+          printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          echo "KEYSTORE_FILE=$keystore" >> "$GITHUB_ENV"
+          echo "KEYSTORE_PASSWORD=$SIGNING_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "KEY_ALIAS=$SIGNING_KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=$SIGNING_KEY_PASSWORD" >> "$GITHUB_ENV"
+
+      - name: Build APK
+        shell: bash
+        run: |
+          ./gradlew --no-daemon \
+            -Pversion="$RWX_VERSION" \
+            :android:assembleRelease
+
+      - name: Stage Android artifacts
+        shell: bash
+        run: |
+          mkdir -p android-artifacts
+          while IFS= read -r apk; do
+            name="$(basename "$apk")"
+            cp "$apk" "android-artifacts/RWX-$RWX_VERSION-$name"
+          done < <(find android/build/outputs/apk/release -maxdepth 1 -type f -name '*.apk' | sort)
+
+      - name: Upload Android artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: RWX-android
+          path: android-artifacts/*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Android failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: diagnostics-android
+          path: |
+            android/build/outputs/logs/**
+            android/build/reports/**
+            android/build/outputs/mapping/**
+            build/reports/**
+            hs_err_pid*.log
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Remove Android signing keystore
+        if: always()
+        shell: bash
+        run: rm -f "$KEYSTORE_FILE"
+
+  publish-release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - build-desktop
+      - build-android
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: release-artifacts
+          pattern: RWX-*
+          merge-multiple: true
+
+      - name: List release artifacts
+        shell: bash
+        run: |
+          ls -R release-artifacts
+          find release-artifacts -mindepth 1 -type d -empty -delete
+          find release-artifacts -mindepth 1 -type d | (grep . && exit 1 || exit 0)
+
+      - name: Generate release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api \
+            --method POST \
+            -H "Accept: application/vnd.github+json" \
+            "/repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+            -f tag_name="$GITHUB_REF_NAME" \
+            --jq '.body' > release_notes.md
+
+      - name: Create or update release
+        uses: ncipollo/release-action@v1
+        with:
+          tag: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          allowUpdates: true
+          artifactErrorsFailBuild: true
+          replacesArtifacts: true
+          bodyFile: release_notes.md
+          artifacts: |
+            release-artifacts/*
+          token: ${{ secrets.GITHUB_TOKEN }}

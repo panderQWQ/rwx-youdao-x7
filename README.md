@@ -1,0 +1,95 @@
+# 铁锈战争 · 有道词典笔 X7 移植版
+
+把开源 RTS **Rusted Warfare（铁锈战争，yomi2539/RWX）** 移植到 **有道词典笔 X7**（960×266 条形屏、aarch64、Mali-G52）上的实验性工程。
+
+## 这是什么
+
+这不是模拟器，也不是重新实现：它跑的是**原版的 Kotlin/Java 游戏逻辑**（地图、单位、AI、寻路、网络、原版 Compose 菜单/关卡/设置界面），只是把渲染后端和宿主换成能在词典笔上跑的形式。
+
+原始的 RWX 是纯 Java/Kotlin 应用（ dex 里没有 `.so`），渲染走 `android.graphics.Canvas` / Skia。本工程把游戏逻辑原封不动地跑在一个内嵌 JVM 里，并**新写了一个纯 GLES 渲染后端**，让画面直接由 Mali-G52 硬件绘制。
+
+## 关键特性
+
+- **纯 GLES2 渲染后端**（本工程的重点，`gles_backend/`）：
+  - 纹理常驻 GPU 显存，只在像素 revision 变化时上传一次；
+  - 顶点批处理（sprite / 线段 / 圆 / 平铺 / 文字）一次 draw call 提交；
+  - 文本用 Skia 光栅化成图集后上传 GPU；
+  - 画进 FBO 后 `glReadPixels` 到 OpenFalcon 的 SHM 帧缓冲，由宿主合成上屏。
+- **完整原版 UI**：主菜单、关卡选择、遭遇战、多人、设置、模组等，原版 Compose 界面离屏渲染后叠加。
+- **完整玩法**：原版单位、地图、AI、战役、遭遇战逻辑全部保留。
+- **内嵌 JVM 宿主**（`tools/jvmhost/src/jvmhost.c`）：在 OpenFalcon `native-game-v1` 里用 JNI 创建 JVM，转发触摸/按键/帧循环。
+- **Android GLES shim**（`gles_backend/shim/java/android/`）：`android.opengl.GLES20/GLES11Ext/Matrix/GLUtils` 与 `android.graphics.Bitmap` 的最小实现，JNI 打到真 Mali 驱动，`GLES20.nativeInit()` 自建 ES3 surfaceless 上下文。
+
+## 实测性能
+
+在词典笔 X7（Mali-G52，960×266）上，菜单场景实测帧率：
+
+| 后端 | 帧率 |
+|---|---|
+| 原 Skia 软件渲染 | ~22 fps |
+| **纯 GLES 后端** | **~55 fps** |
+
+（用 `jvmhost` 每 120 帧打印的实测值；场景不同会有波动。）
+
+## 目录结构
+
+```
+rwx_full/       原版 RWX 源码（core/desktop/ui/android 等模块，来自 yomi2539/RWX，未做大改）
+gles_backend/   新增的纯 GLES 渲染后端
+  src/io/github/rwx/gles/   GlesGraphicsEngine / GlesTexture / GlesResources / GlesShader / GlesTextRenderer
+  shim/java/android/        android.opengl / android.graphics 的 JVM shim
+  native/gles_jni.c         GLES20 JNI 绑定（dlsym 到真 Mali）
+  gen_gles_binding.py       生成 Java shim + JNI C 的脚本
+tools/
+  jvmhost/src/jvmhost.c     内嵌 JVM 宿主
+  penprobe/                 入口 shim（ofd.Main）与 Compose 覆盖层（PenApp / GlesProbe / SkiaProbe）
+  build_skia_amr.py         AMR 打包脚本
+vendor/OpenFalcon-SDK/      OpenFalcon SDK（native-game-v1 头文件）
+```
+
+## 构建
+
+需要：aarch64 交叉编译器、JDK 25+、Gradle 9.8、OpenFalcon CLI。
+
+```bash
+# 1. 生成 GLES JNI 绑定
+python3 gles_backend/gen_gles_binding.py
+
+# 2. 编译 GLES JNI 库
+aarch64-linux-gnu-gcc -shared -fPIC -O2 \
+  -I$JDK/include -I$JDK/include/linux \
+  -o gles_backend/build/libgles_jni.so gles_backend/native/gles_jni.c
+
+# 3. 编译 core / desktop（Gradle）
+# 4. 编译 gles Kotlin 源码 + shim + penprobe
+# 5. 打包 AMR
+python3 tools/build_skia_amr.py
+```
+
+具体步骤见 `cache/doc/JVM_PEN_PLAN.md`（若在打包中保留）。
+
+## 运行
+
+在笔上：
+
+```bash
+# 启用纯 GLES 后端
+touch /tmp/rwx_gles
+miniapp_cli install rwx_skia_v0.1.0.amr
+chmod +x <installPath>/of_game/bin/game_arm64
+miniapp_cli start 8001891010070006
+```
+
+不创建 `/tmp/rwx_gles` 则走原来的 Skia 软件渲染路径。
+
+## 已知问题
+
+- 进入遭遇战/沙盒时偶发 `NullPointerException`（部分单位纹理加载时序），仍在修复中。
+- GLES 后端每帧仍有一次 `glReadPixels` 读回（OpenFalcon 的 SHM 合成机制所限），未能做到完全零拷贝。
+- 内存紧张时（设备仅 1GB RAM）可能出现 OOM，需注意。
+
+## 致谢与许可
+
+- 原版 Rusted Warfare：© Corroding Games / yomi2539/RWX，遵循其原仓库许可。
+- OpenFalcon SDK：POSC-PMC/OpenFalcon-SDK。
+- 本工程的 GLES 后端与移植胶水代码为实验性质，按原仓库许可使用。
