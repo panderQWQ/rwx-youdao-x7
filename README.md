@@ -68,6 +68,24 @@ python3 tools/build_skia_amr.py
 
 具体步骤见 `cache/doc/JVM_PEN_PLAN.md`（若在打包中保留）。
 
+## 启动器版（两个游戏共用 JVM）
+
+`tools/build_launcher_amr.py` 打包的是**启动器版**：包内**不含 JRE**（体积从 ~144MB 降到 ~107MB）。
+两个移植（本工程与 Mindustry）共用一份 `/userdisk/shared/jre-pen`：
+
+- 首次启动检测共享 JVM，缺失则从配置的 `JVM_URL` 下载 `jre-pen.tar.gz` 并解压（带并发锁）。
+- 配置 `/userdisk/shared/launcher.conf` 首次启动自动从包内 `launcher.conf.default` 部署，含：
+  ```
+  JVM_URL=https://49.234.39.198:8443/jre-pen.tar.gz
+  LOG_URL=https://49.234.39.198:8443/log
+  TOKEN=<访问令牌>
+  CERT=<服务器证书 PEM>
+  FEEDBACK=0        # 1=用户同意上传日志；默认 0 不上传
+  ```
+- 本地日志 `/userdisk/shared/logs/<appid>_<日期>.log` 记录设备型号、appid、时间、事件。
+- 传输用自签 HTTPS + 证书校验 + 令牌 + IP 白名单，防中间人。
+- 两个游戏均为静音，不做声音测试。
+
 ## 运行
 
 在笔上：
