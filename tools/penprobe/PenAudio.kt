@@ -47,6 +47,7 @@ object PenMixer {
             l.open(fmt, RATE * 4)
             l.start()
             line = l
+            System.err.println("[penaudio] mixer ready: ${l.format}")
             Thread { mixLoop() }.apply { isDaemon = true; start() }
         } catch (t: Throwable) {
             System.err.println("[penaudio] mixer init failed: $t")
@@ -149,7 +150,11 @@ class PenPlatformAudio(private val storage: PlatformStorage, private val bridge:
         if (volume <= 0.001f) return
         val pcm = decoded[id] ?: run {
             val d = raw[id] ?: return
-            val p = runCatching { decodeAudio(d) }.getOrNull() ?: return
+            val p = runCatching { decodeAudio(d) }.getOrNull()
+            if (p == null || p.isEmpty()) {
+                System.err.println("[penaudio] decode failed or empty: $id bytes=${d.size}")
+                return
+            }
             decoded[id] = p
             p
         }
