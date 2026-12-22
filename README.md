@@ -21,6 +21,8 @@
 - **完整玩法**：原版单位、地图、AI、战役、遭遇战逻辑全部保留。
 - **内嵌 JVM 宿主**（`tools/jvmhost/src/jvmhost.c`）：在 OpenFalcon `native-game-v1` 里用 JNI 创建 JVM，转发触摸/按键/帧循环。
 - **完整多点触控**：整组触点快照（`tools/penprobe/PenTouch.kt`，等价 Android `processTouchSnapshot`），index 0 永远是第一个按下的手指；双指选择框以第一指为锚点，不会被第二指顶掉。
+- **内置文件管理器**（`tools/penprobe/PenFilePicker.kt`）：原版桌面用 JFileChooser、安卓用 SAF，笔上两者都没有，`PlatformBridge.filePickerHost` 是 null，导致「模组 → 导入」点了没反应。这里用 Skia 自绘了一个文件浏览器（目录列表 / 上下滑 / 按扩展名过滤 / 可选当前目录），接在 `PlatformFilePickerHost` 上，也用于设置里的「外部存储目录」选择。
+- **原版声音**：桌面版走 OpenAL，笔上没有；这里自写了 Java Sound `SourceDataLine` 混音器 + jorbis 解 OGG（`PenAudio.kt` / `PenMusic.kt`），音效与音乐都走它。
 - **Android GLES shim**（`gles_backend/shim/java/android/`）：`android.opengl.GLES20/GLES11Ext/Matrix/GLUtils` 与 `android.graphics.Bitmap` 的最小实现，JNI 打到真 Mali 驱动，`GLES20.nativeInit()` 自建 ES3 surfaceless 上下文。
 
 ## 实测性能
