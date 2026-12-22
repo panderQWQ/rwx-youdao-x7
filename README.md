@@ -1,5 +1,7 @@
 # 铁锈战争 · 有道词典笔 X7 移植版
 
+> 预编译安装包（词典笔 X7）：[v0.0.0 release](https://github.com/panderQWQ/rwx-youdao-x7/releases/tag/v0.0.0)
+
 把开源 RTS **Rusted Warfare（铁锈战争，yomi2539/RWX）** 移植到 **有道词典笔 X7**（960×266 条形屏、aarch64、Mali-G52）上的实验性工程。
 
 ## 这是什么
