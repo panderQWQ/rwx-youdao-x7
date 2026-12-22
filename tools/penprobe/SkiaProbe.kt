@@ -60,6 +60,8 @@ object Probe : KoinComponent {
         val storage = get<PlatformStorage>()
         // 笔上没有系统文件选择器（PlatformFilePickerHost 为 null → 模组导入点了没反应）
         runCatching { get<PlatformBridge>().filePickerHost = PenFilePicker }
+        // 设置里选的外部存储目录要能真正读写（原版靠 SAF，笔上没有）
+        runCatching { io.github.rwx.SafPlatformBridge.install(PenSafAccess) }
         PenMixer.init(storage)   // 音乐/音效混音器先拿到素材入口
         storage.createDirectories()
         GameFontMetrics.install(DesktopFontMetrics(storage))
