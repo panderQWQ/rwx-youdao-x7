@@ -58,6 +58,8 @@ object Probe : KoinComponent {
             })
         }
         val storage = get<PlatformStorage>()
+        // 笔上没有系统文件选择器（PlatformFilePickerHost 为 null → 模组导入点了没反应）
+        runCatching { get<PlatformBridge>().filePickerHost = PenFilePicker }
         PenMixer.init(storage)   // 音乐/音效混音器先拿到素材入口
         storage.createDirectories()
         GameFontMetrics.install(DesktopFontMetrics(storage))
@@ -93,6 +95,7 @@ object Probe : KoinComponent {
 
     @JvmStatic
     fun touch(phase: Int, slot: Int, x: Float, y: Float) {
+        if (PenFilePicker.isOpen) { PenFilePicker.touch(phase, x, y); return }
         if (PenApp.overlayVisible()) {
             // 界面在：触摸交给 Compose（它会把未消费的转给游戏）
             PenTouch.reset()
@@ -135,6 +138,7 @@ object Probe : KoinComponent {
                 val r0 = System.nanoTime()
                 if (s.isGameVisible()) s.renderInto(gs.canvas, width, height, dt)
                 if (PenApp.overlayVisible()) PenApp.renderOverlay(gs.canvas)
+                if (PenFilePicker.isOpen) PenFilePicker.render(gs.canvas, width, height)
                 val r1 = System.nanoTime()
                 var pm = shmPixmap
                 if (pm == null) {
@@ -155,6 +159,7 @@ object Probe : KoinComponent {
                 if (s.isGameVisible()) s.renderInto(surf.canvas, width, height, dt)
                 val q1 = System.nanoTime()
                 if (PenApp.overlayVisible()) PenApp.renderOverlay(surf.canvas)
+                if (PenFilePicker.isOpen) PenFilePicker.render(surf.canvas, width, height)
                 val q2 = System.nanoTime()
                 rGame += q1 - q0; rOverlay += q2 - q1
                 if (++rCount % 120 == 0) {
@@ -170,6 +175,7 @@ object Probe : KoinComponent {
                 val r0 = System.nanoTime()
                 if (s.isGameVisible()) s.renderInto(gs.canvas, width, height, dt)
                 if (PenApp.overlayVisible()) PenApp.renderOverlay(gs.canvas)
+                if (PenFilePicker.isOpen) PenFilePicker.render(gs.canvas, width, height)
                 val r1 = System.nanoTime()
                 var pm = shmPixmap
                 if (pm == null) {
@@ -188,6 +194,7 @@ object Probe : KoinComponent {
             } else {
                 if (s.isGameVisible()) s.renderInto(surf.canvas, width, height, dt)
                 if (PenApp.overlayVisible()) PenApp.renderOverlay(surf.canvas)
+                if (PenFilePicker.isOpen) PenFilePicker.render(surf.canvas, width, height)
             }
             surf.readPixels(bitmap!!, 0, 0)
         }

@@ -41,6 +41,12 @@ object PenApp {
 
     private fun <T> onCompose(block: () -> T): T = composeExecutor.submit(java.util.concurrent.Callable { block() }).get()
 
+    /** 把回调丢回 Compose 线程执行（视同桌面版的 EDT）。 */
+    @JvmStatic
+    fun postCompose(block: () -> Unit) {
+        runCatching { composeExecutor.submit(block) }
+    }
+
     private val scheduler = object : FrameScheduler {
         override fun start(tick: () -> Unit) { PenApp.tick = tick }
         override fun stop() { tick = null }

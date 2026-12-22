@@ -48,6 +48,7 @@ object GlesProbe : KoinComponent {
             })
         }
         val storage = get<PlatformStorage>()
+        runCatching { get<PlatformBridge>().filePickerHost = PenFilePicker }
         PenMixer.init(storage)   // 音乐/音效混音器先拿到素材入口
         storage.createDirectories()
         GameFontMetrics.install(DesktopFontMetrics(storage))
@@ -81,6 +82,7 @@ object GlesProbe : KoinComponent {
 
     @JvmStatic
     fun touch(phase: Int, slot: Int, x: Float, y: Float) {
+        if (PenFilePicker.isOpen) { PenFilePicker.touch(phase, x, y); return }
         if (PenApp.overlayVisible()) { PenTouch.reset(); PenApp.touch(phase, x, y); return }
         val s = session ?: return
         // 多点触控：整组快照（锚点永远 = 第一个按下的手指），而不是单 pointer 覆盖 index 0
@@ -112,6 +114,7 @@ object GlesProbe : KoinComponent {
         if (PenApp.overlayVisible()) {
             PenApp.renderOverlayToAddr(addr, width, height, stride)
         }
+        if (PenFilePicker.isOpen) PenFilePicker.renderToAddr(addr, width, height, stride)
         fpsFrames++
         if (fpsFrames % 120 == 0) {
             val now = System.nanoTime()
