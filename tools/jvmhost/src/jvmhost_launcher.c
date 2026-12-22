@@ -33,6 +33,8 @@ static long rwx_strtol(const char *nptr, char **endptr, int base) {
 
 #include "jni.h"
 #include "launcher_boot.h"
+#include "launcher_ui.h"
+#include "launcher_supervise.h"
 
 typedef jint(JNICALL *CreateJavaVM_t)(JavaVM **, void **, void *);
 
@@ -123,31 +125,15 @@ static int bind_java(void) {
     return 1;
 }
 
-int main(int argc, char **argv) {
-
-    /* OpenFalcon launches: game_arm64 --subengine --profile ... --app <id> --app-dir <dir> --page index
-       jre / classes are shipped next to the binary in <app-dir>/of_game/share/ */
-    for (int i = 1; i < argc; ++i) {
-        if (strcmp(argv[i], "--app-dir") == 0 && i + 1 < argc) {
-            snprintf(g_appDir, sizeof(g_appDir), "%s", argv[i + 1]);
-        }
-    }
-    #define appDir g_appDir
-    static char homeBuf[700], cpBuf[32768];
-    if (appDir[0] && access(appDir, R_OK) != 0) appDir[0] = 0;
-
-    /* 共享启动器：设备型号日志 + 可选反馈 + 共享 JVM 检测/下载 */
-    launcher_boot("8001891010070006", "RustedWarfare", appDir);
-    if (!lb_ensure_jvm()) {
-        lb_log("boot aborted: shared JVM unavailable");
-        of_game_init();
-        of_game_mark_boot_failed();
-        return 1;
-    }
+/* 子进程里跑的：建 classpath -> 起 JVM -> 绑定 Java -> init -> 渲染循环。
+   返回 0 = 正常结束。任何失败返回非 0，父进程会显示重试页。 */
+static int rwx_job(void)
+{
+    const char *appDir = g_appDir;
+    static char cpBuf[32768];
     const char *home = launcher_jvm_home();
     const char *cp = getenv("RWX_JAVA_CP");
     if (!cp) {
-        /* <share>/classes + <share>/desktop + every jar under <share>/libs */
         size_t n = 0;
         cpBuf[0] = 0;
         n += snprintf(cpBuf + n, sizeof(cpBuf) - n, "%s/of_game/share/classes:%s/of_game/share/desktop",
@@ -170,16 +156,7 @@ int main(int argc, char **argv) {
     }
     lb_log("jvm home=%s cp=%zu chars", home, strlen(cp));
 
-    if (!of_game_init()) {
-        fprintf(stderr, "[jvmhost] of_game_init failed\n");
-        return 1;
-    }
-    of_game_set_immersive(true);
 #ifdef OF_GAME_ENABLE_EGL
-    /* 真正的 GPU 路径：先用 SDK 的 headless EGL 起一个 ES2 上下文（Mali-G52）。
-       失败就退回原来的 raster 软渲染。 */
-    /* GPU 路径目前是「能跑但更慢」（纹理和 Compose 还是 CPU raster，每帧都要上传+读回），
-       所以默认走 raster；要用 GPU 就 touch /tmp/rwx_gpu。 */
     if (access("/tmp/rwx_gles", F_OK) == 0) {
         setenv("RWX_GLES", "1", 1);
         fprintf(stderr, "[jvmhost] GLES backend enabled\n");
@@ -194,14 +171,11 @@ int main(int argc, char **argv) {
         fprintf(stderr, "[jvmhost] headless EGL unavailable, raster fallback\n");
     }
 #endif
-    of_game_set_render_size(of_game_width(), of_game_height(), false);
     int W = of_game_render_width();
     int H = of_game_render_height();
-    int stride = of_game_render_stride();   /* bytes */
+    int stride = of_game_render_stride();
 
-    /* fontconfig 是 Java2D 字体子系统运行时 dlopen 的；先 RTLD_GLOBAL 预载。
-       fonts.conf 在 <app-dir>/of_game/share/fonts/，其中 <dir> 是包内绝对路径，
-       这里按 app-dir 现写一份到 /tmp，保证 AMR 自包含。 */
+    /* fontconfig / X11 / GL 桩预载 */
     {
         static char fcBuf[700], fconfBuf[700];
         const char *fc = getenv("RWX_LIBFC");
@@ -209,8 +183,6 @@ int main(int argc, char **argv) {
                    fc = (access(fcBuf, R_OK) == 0) ? fcBuf : "/userdisk/java/libfc/libfontconfig.so.1"; }
         void *fch = dlopen(fc, RTLD_NOW | RTLD_GLOBAL);
         if (!fch) fprintf(stderr, "[jvmhost] fontconfig preload failed: %s\n", dlerror());
-        /* 笔上没有 X11：预载空符号桩；libGL.so.1 是我们的 shim（链 libmali 提供真 gl*，glX* 给空桩）；
-           GPU 路径下 libEGL 由 of_game_init_gl_headless 从 gpu-runtime 加载真库，不再装 EGL 桩。 */
         {
             static const char *stubNames[3] = {"libX11.so.6", "libGL.so.1", (const char *)0};
             for (int i = 0; stubNames[i] != 0; ++i) {
@@ -225,7 +197,6 @@ int main(int argc, char **argv) {
         setenv("HOME", "/tmp/rwxhome", 1);
         const char *fconf = getenv("RWX_FONTCONFIG");
         if (!fconf) {
-            /* write a minimal fonts.conf with absolute <dir> into /tmp (self-contained AMR) */
             snprintf(fconfBuf, sizeof(fconfBuf), "/tmp/rwx_fonts.conf");
             FILE *fp = fopen(fconfBuf, "w");
             if (fp) {
@@ -243,6 +214,8 @@ int main(int argc, char **argv) {
         setenv("FONTCONFIG_FILE", fconf, 1);
         fprintf(stderr, "[jvmhost] fontconfig=%s\n", fconf);
     }
+
+    lb_screen_stage(3, 0, 0);
     if (!start_jvm(home, cp)) { of_game_mark_boot_failed(); return 1; }
     if (!bind_java()) { of_game_mark_boot_failed(); return 1; }
 
@@ -282,7 +255,6 @@ int main(int argc, char **argv) {
             of_game_present_software();
             ++frames;
         }
-        /* 每 120 帧打一次实测帧率，方便在设备上看性能 */
         if (frames % 120 == 0) {
             int64_t now = nowNs();
             double sec = (double)(now - fpsStart) / 1e9;
@@ -291,8 +263,6 @@ int main(int argc, char **argv) {
                 fpsStart = now;
             }
         }
-        /* 自适应补睡：把一帧控制在 60Hz 的预算内。渲染本身慢了就不睡（不拖更慢），
-           快了只补足剩余时间；原来固定 usleep(16ms) 会把 24ms 的帧再推到 40ms。 */
         {
             int64_t spent = nowNs() - cur;
             int64_t budget = 16600000LL - spent;
@@ -301,6 +271,38 @@ int main(int argc, char **argv) {
     }
 done:
     fprintf(stderr, "[jvmhost] exit after %d frames\n", frames);
+    return 0;
+}
+
+int main(int argc, char **argv) {
+
+    for (int i = 1; i < argc; ++i) {
+        if (strcmp(argv[i], "--app-dir") == 0 && i + 1 < argc) {
+            snprintf(g_appDir, sizeof(g_appDir), "%s", argv[i + 1]);
+        }
+    }
+    if (g_appDir[0] && access(g_appDir, R_OK) != 0) g_appDir[0] = 0;
+
+    launcher_boot("8001891010070006", "RustedWarfare", g_appDir);
+
+    if (!of_game_init()) {
+        fprintf(stderr, "[jvmhost] of_game_init failed\n");
+        return 1;
+    }
+    of_game_set_immersive(true);
+    of_game_set_render_size(of_game_width(), of_game_height(), false);
+    lb_ui_attach();
+
+    while (!lb_ensure_jvm()) {
+        lb_log("boot: shared JVM unavailable, waiting for retry");
+        if (!lb_ui_wait_retry(4)) { of_game_mark_boot_failed(); return 1; }
+    }
+
+    /* 启动器主页：等用户点「启动游戏」按钮 */
+    if (!lb_ui_wait_start()) { of_game_shutdown(); return 0; }
+
+    lb_run_supervised(rwx_job, 0);
+
     of_game_shutdown();
     return 0;
 }

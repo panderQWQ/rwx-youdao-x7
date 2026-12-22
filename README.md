@@ -18,6 +18,7 @@
 - **完整原版 UI**：主菜单、关卡选择、遭遇战、多人、设置、模组等，原版 Compose 界面离屏渲染后叠加。
 - **完整玩法**：原版单位、地图、AI、战役、遭遇战逻辑全部保留。
 - **内嵌 JVM 宿主**（`tools/jvmhost/src/jvmhost.c`）：在 OpenFalcon `native-game-v1` 里用 JNI 创建 JVM，转发触摸/按键/帧循环。
+- **完整多点触控**：整组触点快照（`tools/penprobe/PenTouch.kt`，等价 Android `processTouchSnapshot`），index 0 永远是第一个按下的手指；双指选择框以第一指为锚点，不会被第二指顶掉。
 - **Android GLES shim**（`gles_backend/shim/java/android/`）：`android.opengl.GLES20/GLES11Ext/Matrix/GLUtils` 与 `android.graphics.Bitmap` 的最小实现，JNI 打到真 Mali 驱动，`GLES20.nativeInit()` 自建 ES3 surfaceless 上下文。
 
 ## 实测性能
@@ -84,7 +85,7 @@ python3 tools/build_skia_amr.py
   ```
 - 本地日志 `/userdisk/shared/logs/<appid>_<日期>.log` 记录设备型号、appid、时间、事件。
 - 传输用自签 HTTPS + 证书校验 + 令牌 + IP 白名单，防中间人。
-- 两个游戏均为静音，不做声音测试。
+- 声音：笔上没有 OpenAL，音频用自写的 Java Sound 后端（`tools/penprobe/PenAudio.kt` / `PenMusic.kt`：`SourceDataLine` 输出 + jorbis 解 OGG，44.1k 立体声混音；音乐流式解码不整首进内存）。
 
 ## 运行
 

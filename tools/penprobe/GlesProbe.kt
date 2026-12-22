@@ -38,7 +38,7 @@ object GlesProbe : KoinComponent {
         GlobalContext.startKoin {
             modules(coreModule, desktopModule, module {
                 single { options }
-                single<PlatformBridge> { DesktopPlatformBridge(headless = true) }
+                single<PlatformBridge> { PenPlatformBridge(DesktopPlatformBridge(headless = true)) }
                 // 覆盖 desktopModule 的绑定：让 installApp 和 Probe 共用同一个注入 GLES 的 session
                 single<io.github.rwx.gles.GlesGameSession> { io.github.rwx.gles.GlesGameSession(get()) }
                 single<SkiaGameSession> {
@@ -48,11 +48,12 @@ object GlesProbe : KoinComponent {
             })
         }
         val storage = get<PlatformStorage>()
+        PenMixer.init(storage)   // 音乐/音效混音器先拿到素材入口
         storage.createDirectories()
         GameFontMetrics.install(DesktopFontMetrics(storage))
         LocaleSettings.initialize()
-        com.corrodinggames.rts.gameFramework.MusicManager.musicFactory =
-            com.corrodinggames.rts.gameFramework.NullMusicFactory()
+        // 笔上没有 OpenAL：音乐也用我们自己的 PenMusicFactory（jorbis 解码 → PenMixer）
+        com.corrodinggames.rts.gameFramework.MusicManager.musicFactory = PenMusicFactory(storage)
 
         gles = get<io.github.rwx.gles.GlesGameSession>()
         session = get<SkiaGameSession>()
@@ -80,12 +81,15 @@ object GlesProbe : KoinComponent {
 
     @JvmStatic
     fun touch(phase: Int, slot: Int, x: Float, y: Float) {
-        if (PenApp.overlayVisible()) { PenApp.touch(phase, x, y); return }
+        if (PenApp.overlayVisible()) { PenTouch.reset(); PenApp.touch(phase, x, y); return }
         val s = session ?: return
-        when (phase) {
-            0 -> s.submitPointer(x, y, true, slot)
-            1 -> s.movePointer(x, y)
-            2, 3 -> s.submitPointer(x, y, false, slot)
+        // 多点触控：整组快照（锚点永远 = 第一个按下的手指），而不是单 pointer 覆盖 index 0
+        PenTouch.handle(phase, slot, x, y) {
+            when (phase) {
+                0 -> s.submitPointer(x, y, true, slot)
+                1 -> s.movePointer(x, y)
+                2, 3 -> s.submitPointer(x, y, false, slot)
+            }
         }
     }
 

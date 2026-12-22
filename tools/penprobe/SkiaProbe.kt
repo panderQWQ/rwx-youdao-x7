@@ -52,17 +52,19 @@ object Probe : KoinComponent {
         GlobalContext.startKoin {
             modules(coreModule, desktopModule, module {
                 single { options }
-                // 笔上没有 OpenAL：把 PlatformBridge 换成 headless 版（NoopPlatformAudio）
-                single<PlatformBridge> { DesktopPlatformBridge(headless = true) }
+                // 笔上没有 OpenAL：PlatformBridge 用 headless 版，但音频换成我们自己用
+                // Java Sound（SourceDataLine）+ jorbis 解 OGG 的实现，否则全程静音。
+                single<PlatformBridge> { PenPlatformBridge(DesktopPlatformBridge(headless = true)) }
             })
         }
         val storage = get<PlatformStorage>()
+        PenMixer.init(storage)   // 音乐/音效混音器先拿到素材入口
         storage.createDirectories()
         GameFontMetrics.install(DesktopFontMetrics(storage))
         LocaleSettings.initialize()
         // 笔上没有 OpenAL：用 NullMusicFactory，避免 DesktopPlatform 的 OpenAL 依赖
-        com.corrodinggames.rts.gameFramework.MusicManager.musicFactory =
-            com.corrodinggames.rts.gameFramework.NullMusicFactory()
+        // 笔上没有 OpenAL：音乐也用我们自己的 PenMusicFactory（jorbis 解码 → PenMixer）
+        com.corrodinggames.rts.gameFramework.MusicManager.musicFactory = PenMusicFactory(storage)
         session = get<SkiaGameSession>()
         // 帧缓冲由 jvmhost 每帧传进来（raw address），这里先建一个自有 raster surface 兜底
         surface = Surface.makeRasterN32Premul(width, height)
@@ -93,14 +95,18 @@ object Probe : KoinComponent {
     fun touch(phase: Int, slot: Int, x: Float, y: Float) {
         if (PenApp.overlayVisible()) {
             // 界面在：触摸交给 Compose（它会把未消费的转给游戏）
+            PenTouch.reset()
             PenApp.touch(phase, x, y)
             return
         }
         val s = session ?: return
-        when (phase) {
-            0 -> s.submitPointer(x, y, true, slot)
-            1 -> s.movePointer(x, y)
-            2, 3 -> s.submitPointer(x, y, false, slot)
+        // 多点触控：整组快照（锚点永远 = 第一个按下的手指），而不是单 pointer 覆盖 index 0
+        PenTouch.handle(phase, slot, x, y) {
+            when (phase) {
+                0 -> s.submitPointer(x, y, true, slot)
+                1 -> s.movePointer(x, y)
+                2, 3 -> s.submitPointer(x, y, false, slot)
+            }
         }
     }
 

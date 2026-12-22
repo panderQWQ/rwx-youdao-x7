@@ -7,7 +7,7 @@ import os, json, hashlib, zipfile, shutil
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APPID = "8001891010070006"
 APP_NAME = "铁锈战争"
-VERSION = "0.1.0"
+VERSION = "0.0.0"
 STAGE = os.path.join(ROOT, "build", "skia_amr")
 OUT = os.path.join(ROOT, "dist", "rwx_launcher_v%s.amr" % VERSION)
 
