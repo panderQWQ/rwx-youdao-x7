@@ -10,6 +10,9 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import io.github.rwx.app.AppAction
 import io.github.rwx.app.AppOptions
@@ -115,11 +118,16 @@ object PenApp {
        OpenFalcon 系统输入法；结果写回 /tmp/pen_ime_res，这里读出来 EditInput 填回草稿。 ---- */
     @JvmStatic private var imeDialogRevision = -1L
 
+    /** 页面上的文本框（关卡搜索/聊天/设置等）不经过 DialogUiState，用语义树找"有焦点的可编辑节点"。 */
+    @JvmStatic private var imeFieldKey: String? = null
+    @JvmStatic private var imeFieldPending = false
+    @JvmStatic private var imeFieldPendingAt = 0L
+
     @JvmStatic
     fun tickIme() {
         val st = composeState ?: return
         val d = st.dialog
-        if (d == null) { imeDialogRevision = -1L; return }
+        if (d == null) { imeDialogRevision = -1L; tickImeForFocusedField(); return }
         val ti = d.textInput ?: return
         if (imeDialogRevision != d.revision) {
             imeDialogRevision = d.revision
@@ -144,6 +152,82 @@ object PenApp {
         }
     }
 
+    private fun collectFocusedEditable(node: SemanticsNode,
+                                       out: MutableList<SemanticsNode>) {
+        val c = node.config
+        runCatching {
+            val editable = c.getOrNull(SemanticsProperties.EditableText)
+            val focused = c.getOrNull(SemanticsProperties.Focused)
+            if (editable != null && focused == true) out.add(node)
+        }
+        node.children.forEach { collectFocusedEditable(it, out) }
+    }
+
+    /**
+     * 全页面的系统输入法桥：Compose 文本字段获得焦点后，读语义树拿到当前文本 + SetText 动作，
+     * 写 /tmp/pen_ime_req 调起 OpenFalcon 输入法，结果回来用 SetText 回填。
+     * 这样关卡搜索框、战斗室聊天、设置里的输入框也能打字，而不只是对话框。
+     */
+    private var imeScanFrame = 0
+
+    private fun tickImeForFocusedField() {
+        val sc = scene ?: return
+        if (++imeScanFrame % 12 != 0) return
+        val resultFile = java.io.File("/tmp/pen_ime_res")
+        if (imeFieldPending && resultFile.exists()) {
+            val body = runCatching { resultFile.readText() }.getOrDefault("")
+            runCatching { resultFile.delete() }
+            val nl = body.indexOf('\n')
+            val ok = body.substring(0, if (nl < 0) body.length else nl).trim() == "1"
+            val text = if (nl < 0) "" else body.substring(nl + 1).trimEnd('\n')
+            imeFieldPending = false
+            if (ok) {
+                val node = onCompose { findFocusedEditable(sc) }
+                val action = node?.let { runCatching {
+                    it.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.SetText)?.action
+                }.getOrNull() }
+                if (action != null) {
+                    postCompose { runCatching { action(androidx.compose.ui.text.AnnotatedString(text)) } }
+                }
+            }
+            return
+        }
+        if (imeFieldPending) {
+            // 输入法被关掉但没回结果（或没拿到 EditText 焦点）时，超时后允许再请求一次
+            if (System.currentTimeMillis() - imeFieldPendingAt > 45000) { imeFieldPending = false; imeFieldKey = null } else return
+        }
+        val nodes = onCompose {
+            val list = ArrayList<SemanticsNode>()
+            sc.semanticsOwners.forEach { owner ->
+                owner.rootSemanticsNode?.let { collectFocusedEditable(it, list) }
+            }
+            list
+        }
+        val node = nodes.firstOrNull() ?: run { imeFieldKey = null; return }
+        val key = node.id.toString() + ":" + (node.config.getOrNull(SemanticsProperties.EditableText)?.text ?: "")
+        if (key == imeFieldKey) return
+        imeFieldKey = key
+        val current = node.config.getOrNull(SemanticsProperties.EditableText)?.text ?: ""
+        val hint = node.config.getOrNull(SemanticsProperties.Text)?.joinToString(" ") { it.text }
+            ?: node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(" ")
+            ?: ""
+        runCatching {
+            java.io.File("/tmp/pen_ime_req").writeText(
+                "128\n" + current.replace("\n", " ") + "\n" + hint.replace("\n", " "))
+        }
+        runCatching { resultFile.delete() }
+        imeFieldPending = true
+        imeFieldPendingAt = System.currentTimeMillis()
+    }
+
+    private fun findFocusedEditable(sc: ImageComposeScene): SemanticsNode? {
+        val list = ArrayList<SemanticsNode>()
+        sc.semanticsOwners.forEach { owner ->
+            owner.rootSemanticsNode?.let { collectFocusedEditable(it, list) }
+        }
+        return list.firstOrNull()
+    }
+
     /** 是否应该把触摸交给 Compose 界面（界面可见时）。 */
     @JvmStatic
     fun overlayVisible(): Boolean = session?.uiState?.value?.showComposeOverlay == true
@@ -151,6 +235,8 @@ object PenApp {
     @JvmStatic
     fun touch(phase: Int, x: Float, y: Float) {
         val sc = scene ?: return
+        // 重新点一下（同一个）文本框也要能再次调起输入法：按下就把去重 key 清掉
+        if (phase == 0 && !imeFieldPending) imeFieldKey = null
         val type = when (phase) {
             0 -> PointerEventType.Press
             1 -> PointerEventType.Move
