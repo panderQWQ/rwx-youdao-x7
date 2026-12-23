@@ -94,6 +94,15 @@ python3 tools/build_skia_amr.py
 - 传输用自签 HTTPS + 证书校验 + 令牌 + IP 白名单，防中间人。
 - 声音：笔上没有 OpenAL，音频用自写的 Java Sound 后端（`tools/penprobe/PenAudio.kt` / `PenMusic.kt`：`SourceDataLine` 输出 + jorbis 解 OGG，44.1k 立体声混音；音乐流式解码不整首进内存）。
 
+## 0.0.5 条形屏适配（X7P / X7P长续航 936×280、X7 960×266、P5 936×234/可见 200）
+
+用户反馈「开始游戏在上面点不到」「看了 15 分钟动画」后针对矮屏（280px）做的修正：
+
+- **启动器/探针不再在启动时自动查 GitHub 新版本**：原来每次进主菜单都会去 `api.github.com` 拉 releases（10s 超时），并把「发现新版本」对话框弹在被裁切的屏上。现在由 `AppOptions.autoUpdateCheck=false` 关闭自动检查（手动「检查更新」仍可用）。
+- **对话框矮屏紧凑排版**：`AppDialog` 在 `maxHeight < 340dp` 时改用 12px 内边距 / 8px 间距 / 22sp 标题，按钮行始终留在屏内（原先 20px 内边距 + 28sp 标题会把正文和按钮挤出 280px 的可视区）。
+- **主菜单短屏排版**：标题 88→52dp、标题字号 64→38sp、磁贴 124→104dp、底栏 64→40dp，使「关于/退出」也落在屏内（原先在屏外，点不到）。
+- **战斗室「开始游戏」**：原版是个只有三角图标、没有文字的 FAB，条形屏上极难发现。改成带文字的 ExtendedFAB（文本用原版 `I18n.battleroom.start` = 开始游戏），位置右下角不变。
+
 ## 运行
 
 在笔上：

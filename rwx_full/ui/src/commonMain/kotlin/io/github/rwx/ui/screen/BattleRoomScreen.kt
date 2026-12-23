@@ -113,14 +113,18 @@ fun BattleRoomScreen(
                 ) {
                     Icon(Icon.AddPerson, Layout.contentIconSize, palette.onPrimary)
                 }
-                FloatingActionButton(
+                // 原版这里是个只有三角图标的 FAB，条形屏上没文字标签，用户找不到「开始游戏」。
+                // 改成带文字的 ExtendedFAB（原版 i18n battleroom.start=开始游戏 本来就有，只是没被引用）。
+                ExtendedFloatingActionButton(
                     onClick = { onAction(BattleRoomAction.Start) },
-                    modifier = Modifier.align(Alignment.BottomEnd).padding( Spacing.md).testTag("battle-room-start"),
-                    shape = CircleShape,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(Spacing.md).testTag("battle-room-start"),
+                    shape = RoundedCornerShape(Corners.lg),
                     containerColor = palette.primaryContainer,
                     contentColor = palette.onPrimary,
                 ) {
                     Icon(Icon.Start, Layout.contentIconSize, palette.onPrimary)
+                    Spacer(Modifier.width(Spacing.sm))
+                    Text(I18n.battleroom.start(), color = palette.onPrimary)
                 }
             }
         }

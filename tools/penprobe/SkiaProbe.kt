@@ -48,7 +48,7 @@ object Probe : KoinComponent {
     @JvmStatic
     fun init(width: Int, height: Int) {
         w = width; h = height
-        val options = io.github.rwx.app.AppOptions(isDesktop = true, backendId = "skia")
+        val options = io.github.rwx.app.AppOptions(isDesktop = true, backendId = "skia", autoUpdateCheck = false, showDemoDialog = System.getProperty("rwx.demoDialog") == "1")
         GlobalContext.startKoin {
             modules(coreModule, desktopModule, module {
                 single { options }

@@ -22,6 +22,7 @@ internal class UpdateController(
     private val loadingDialogSceneHost: LoadingDialogSceneHost,
     private val dialogSceneHost: DialogSceneHost,
     private val openLink: (String) -> Unit,
+    private val allowAutomaticCheck: Boolean = true,
     private val launchCheck: (suspend () -> Unit) -> Unit = { work -> launchOnIO("updates-check") { work() } },
 ) {
     private val result = AtomicReference<UpdateCheckResult?>(null)
@@ -31,6 +32,7 @@ internal class UpdateController(
     private var automaticStarted = false
 
     fun maybeRequestAutomatic(isMainMenu: Boolean) {
+        if (!allowAutomaticCheck) return
         if (automaticStarted || !isMainMenu) return
         automaticStarted = true
         request(manual = false)

@@ -151,6 +151,7 @@ fun installApp(
         loadingDialogSceneHost = loadingDialogSceneHost,
         dialogSceneHost = dialogSceneHost,
         openLink = dialogController::openLink,
+        allowAutomaticCheck = options.autoUpdateCheck,
     )
     val multiplayerLobbyController = MultiplayerLobbyController(
         sceneHost = multiplayerSceneHost,

@@ -16,6 +16,8 @@ data class AppOptions(
     val autoReturnMainMenuAfterGameReady: Boolean = false,
     val joinServer: String? = null,
     val isDesktop: Boolean = false,
+    /** 启动时自动去 GitHub 查新版本并弹窗（笔上关闭：弹窗会挡住主菜单，也要 10s 网络等待）。 */
+    val autoUpdateCheck: Boolean = true,
     val noSteam: Boolean = false,
     val backendId: String? = null,
     val autoReplay: String? = null,
