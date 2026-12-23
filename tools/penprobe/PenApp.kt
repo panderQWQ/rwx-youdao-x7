@@ -107,6 +107,41 @@ object PenApp {
     fun tickFrame(nanos: Long) {
         frameNanos = nanos
         tick?.invoke()
+        tickIme()
+    }
+
+    /* ---- 系统输入法桥（RWX）：笔上没有软键盘，Compose 的 OutlinedTextField 点了也打不出字。
+       对话框里出现 textInput 就写 /tmp/pen_ime_req，宿主用 of_game_request_ime 调起
+       OpenFalcon 系统输入法；结果写回 /tmp/pen_ime_res，这里读出来 EditInput 填回草稿。 ---- */
+    @JvmStatic private var imeDialogRevision = -1L
+
+    @JvmStatic
+    fun tickIme() {
+        val st = composeState ?: return
+        val d = st.dialog
+        if (d == null) { imeDialogRevision = -1L; return }
+        val ti = d.textInput ?: return
+        if (imeDialogRevision != d.revision) {
+            imeDialogRevision = d.revision
+            runCatching {
+                java.io.File("/tmp/pen_ime_req").writeText(
+                    "128\n" + ti.value.replace("\n", " ") + "\n" + ti.hint.replace("\n", " "))
+            }
+            runCatching { java.io.File("/tmp/pen_ime_res").delete() }
+            return
+        }
+        val f = java.io.File("/tmp/pen_ime_res")
+        if (!f.exists()) return
+        val body = runCatching { f.readText() }.getOrDefault("")
+        runCatching { f.delete() }
+        val nl = body.indexOf('\n')
+        val ok = body.substring(0, if (nl < 0) body.length else nl).trim() == "1"
+        val text = if (nl < 0) "" else body.substring(nl + 1).trimEnd('\n')
+        if (ok && session != null) {
+            postCompose {
+                session?.dispatch(AppAction.Dialog(d.revision, DialogUiAction.EditInput(text, ti.valueRevision)))
+            }
+        }
     }
 
     /** 是否应该把触摸交给 Compose 界面（界面可见时）。 */

@@ -226,6 +226,22 @@ static int rwx_job(void)
     int64_t fpsStart = prev;
     int frames = 0;
     while (!of_game_should_quit()) {
+        {   /* Java 侧点输入法按钮 → 写 /tmp/pen_ime_req，这里调起宿主系统输入法 */
+            FILE *iq = fopen("/tmp/pen_ime_req", "r");
+            if (iq) {
+                char cap[2600]; memset(cap, 0, sizeof(cap));
+                size_t n = fread(cap, 1, sizeof(cap) - 1, iq);
+                fclose(iq);
+                remove("/tmp/pen_ime_req");
+                if (n > 0) {
+                    char *maxs = cap, *nl = strchr(cap, '\n');
+                    char initial[1500] = "", hint[600] = "";
+                    if (nl) { *nl = 0; snprintf(initial, sizeof(initial), "%s", nl + 1); char *nl2 = strchr(initial, '\n'); if (nl2) { *nl2 = 0; snprintf(hint, sizeof(hint), "%s", nl2 + 1); } }
+                    int maxlen = atoi(maxs); if (maxlen <= 0) maxlen = 128;
+                    of_game_request_ime("pen_ime", initial, hint, maxlen);
+                }
+            }
+        }
         OfGameEvent ev;
         while (of_game_poll_event(&ev)) {
             if (ev.type == OF_GAME_EVENT_SHUTDOWN || ev.type == OF_GAME_EVENT_NAVIGATE_BACK) {
@@ -238,6 +254,14 @@ static int rwx_job(void)
             } else if (ev.type == OF_GAME_EVENT_KEY && g_key) {
                 (*g_env)->CallStaticVoidMethod(g_env, g_cls, g_key,
                                                (jint)(ev.keyDown ? 1 : 0), (jint)ev.keyCode);
+            } else if (ev.type == OF_GAME_EVENT_IME_RESULT) {
+                /* OpenFalcon 系统输入法结果：写 /tmp/pen_ime_res 给 Java 侧取（文件当通道，免加 JNI）。 */
+                FILE *rf = fopen("/tmp/pen_ime_res", "w");
+                if (rf) {
+                    fputs(ev.imeConfirmed ? "1\n" : "0\n", rf);
+                    fputs(ev.imeText, rf);
+                    fclose(rf);
+                }
             }
             if ((*g_env)->ExceptionCheck(g_env)) { log_err("event throw"); (*g_env)->ExceptionClear(g_env); }
         }
