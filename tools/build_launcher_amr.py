@@ -82,8 +82,10 @@ def main():
     for base, f in chosen.items():
         shutil.copy2(f, os.path.join(libs, base))
 
-    # jre + assets
-    # 不再打包 JRE：共享 JVM 由启动器从 /userdisk/shared/jre-pen 检测/下载
+    # jre + assets：把 JRE 直接打进包里（of_game/share/jre），设备无需联网下载。
+    # 启动器优先用包内 jre；没有时才回落到 /userdisk/shared/jre-pen 的共享 JVM。
+    shutil.copytree(os.path.join(ROOT, "tools", "jdk", "jre-pen"),
+                    os.path.join(share, "jre"))
     shutil.copytree(os.path.join(ROOT, "cache", "rwx_full", "assets"), os.path.join(share, "assets"))
 
     # fontconfig + skiko 桩库（笔上没有 X11/GL/EGL）

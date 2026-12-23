@@ -49,6 +49,8 @@ static char g_jvmUrl[2048] = JVM_DOWNLOAD_URL;
 static char g_logUrl[2048] = LOG_UPLOAD_URL;
 static char g_token[256] = "";
 static int  g_feedback = 0;
+static char g_jvmHome[800] = SHARED_JRE;   /* 实际使用的 JVM 根：包内 jre 或共享 jre-pen */
+static int  g_jvmBundled = 0;
 
 /* 进度回调：stage 0=检查 1=下载 2=解压 3=启动 4=失败 */
 static void (*g_lb_progress)(int stage, long long cur, long long total) = 0;
@@ -340,6 +342,12 @@ static void lb_upload_crash_log(const char *reason)
 /* 下载并解压共享 JVM。返回 1=可用, 0=失败 */
 static int lb_ensure_jvm(void) {
     lb_report(0, 0, 0);
+    /* 包内自带 jre（of_game/share/jre）：直接用，不联网、不校验共享清单 */
+    if (g_jvmBundled) {
+        lb_log("using bundled JRE: %s", g_jvmHome);
+        lb_report(3, 0, 0);
+        return 1;
+    }
     if (lb_exists(SHARED_JVM_SO)) {
         lb_report(5, 0, 0);   /* stage 5 = 校验 */
         lb_log("shared JVM present, verifying sha256 ...");
@@ -456,12 +464,21 @@ static void launcher_boot(const char *appid, const char *appname, const char *ap
     }
     lb_read_conf();
     lb_device_model();
-    lb_log("=== launcher boot: device=%s app=%s(%s) feedback=%d ===",
-           g_deviceModel, g_appId, g_appName, g_feedback);
+    /* 优先包内 JRE：<appdir>/of_game/share/jre */
+    if (appdir && appdir[0]) {
+        char bj[700];
+        snprintf(bj, sizeof(bj), "%s/of_game/share/jre/lib/server/libjvm.so", appdir);
+        if (lb_exists(bj)) {
+            snprintf(g_jvmHome, sizeof(g_jvmHome), "%s/of_game/share/jre", appdir);
+            g_jvmBundled = 1;
+        }
+    }
+    lb_log("=== launcher boot: device=%s app=%s(%s) feedback=%d jre=%s ===",
+           g_deviceModel, g_appId, g_appName, g_feedback, g_jvmBundled ? g_jvmHome : "shared");
     lb_maybe_upload_log();
 }
 
-static const char *launcher_jvm_home(void) { return SHARED_JRE; }
+static const char *launcher_jvm_home(void) { return g_jvmHome; }
 static const char *launcher_device_name(void) { return g_deviceModel; }
 
 #endif /* LAUNCHER_BOOT_H */

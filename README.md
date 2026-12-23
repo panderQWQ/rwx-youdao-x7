@@ -74,13 +74,14 @@ python3 tools/build_skia_amr.py
 
 具体步骤见 `cache/doc/JVM_PEN_PLAN.md`（若在打包中保留）。
 
-## 启动器版（两个游戏共用 JVM）
+## 启动器版（JRE 直接打进包）
 
-`tools/build_launcher_amr.py` 打包的是**启动器版**：包内**不含 JRE**（体积从 ~144MB 降到 ~107MB）。
-两个移植（本工程与 Mindustry）共用一份 `/userdisk/shared/jre-pen`：
+`tools/build_launcher_amr.py` 打包的是**启动器版**：从 v0.0.0 起 **JRE 直接打进包内** `of_game/share/jre`（约 61MB），
+装机即能用，不依赖联网下载、也不依赖 `/userdisk/shared/jre-pen` 是否存在。
 
-- 首次启动检测共享 JVM，缺失则从配置的 `JVM_URL` 下载 `jre-pen.tar.gz` 并解压（带并发锁）。
-- 配置 `/userdisk/shared/launcher.conf` 首次启动自动从包内 `launcher.conf.default` 部署，含：
+- 启动时优先用包内 `<appdir>/of_game/share/jre`；包内没有（旧包/精简包）才回落到 `/userdisk/shared/jre-pen`。
+- 包内 jre 直接用，不做 sha256 清单校验（不再需要 `jvm.sha256` / `JVM_URL`）。
+- `/userdisk/shared/launcher.conf` 仍用于日志上传配置（`LOG_URL` `TOKEN` `CERT` `FEEDBACK`），首次启动从包内 `launcher.conf.default` 部署，含：
   ```
   JVM_URL=https://49.234.39.198:8443/jre-pen.tar.gz
   LOG_URL=https://49.234.39.198:8443/log
