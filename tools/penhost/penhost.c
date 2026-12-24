@@ -65,6 +65,7 @@ typedef struct {
  * 面板原生 mode 480x960（竖）；UI 是 960x266 横屏窗口，位于面板 x=113..379 这一带
  * （由 OpenFalcon 的触摸映射反推：screen_x = 960-raw_y, screen_y = raw_x-113）。
  * 直接把 960x266 按该映射转置写进 480x960 的 dumb buffer，扫描时不需要任何旋转。 */
+static int g_w = 960, g_h = 266;
 static int g_drmFd = -1;
 static uint32_t g_drmCrtc = 0, g_drmConn = 0, g_drmFb = 0;
 static uint32_t *g_drmMap = NULL;
@@ -92,6 +93,11 @@ static int drm_init(const char *path, int pw, int ph, int xoff, int rot) {
         if (conn->modes[i].hdisplay == pw && conn->modes[i].vdisplay == ph) { mode = conn->modes[i]; break; }
     g_drmW = mode.hdisplay; g_drmH = mode.vdisplay;
     g_drmXOff = xoff; g_drmRot = rot;
+    if (g_drmXOff < 0) {
+        /* 没给偏移就居中：旋转后 UI 高 266 摆在 480 的面板中段 = 107 —— 和 X7 实测值一致 */
+        g_drmXOff = (g_drmRot == 270 || g_drmRot == 90) ? (g_drmW - g_h) / 2 : 0;
+        if (g_drmXOff < 0) g_drmXOff = 0;
+    }
     drmModeCrtc *crtc = NULL;
     for (int i = 0; i < res->count_crtcs; ++i) {
         drmModeCrtc *c = drmModeGetCrtc(g_drmFd, res->crtcs[i]);
@@ -191,7 +197,6 @@ static void fbdev_present(uint32_t *src, int w, int h) {
     }
 }
 
-static int g_w = 960, g_h = 266;
 static int g_shmFd = -1, g_audioFd = -1, g_ipcFd = -1;
 static int g_evFd = -1;
 static int g_absX = 0, g_absY = 0, g_tracking = -1;
@@ -367,7 +372,7 @@ int main(int argc, char **argv) {
         }
     }
 #ifdef PENHOST_HAVE_DRM
-    if (drmPath) drm_init(drmPath, 480, 960, 107, 270);
+    if (drmPath) drm_init(drmPath, 0, 0, -1, 270);   /* 面板尺寸从 connector 读，偏移自动居中 */
 #else
     (void)drmPath;
 #endif
