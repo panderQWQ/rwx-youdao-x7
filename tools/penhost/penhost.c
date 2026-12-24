@@ -35,6 +35,11 @@
 #endif
 
 static int my_atoi(const char *p) { int v=0; while (*p>='0' && *p<='9') { v=v*10+(*p-'0'); ++p; } return v; }
+static int read_text(const char *path, char *buf, int cap) {
+    int fd = open(path, O_RDONLY); if (fd < 0) return -1;
+    int n = (int)read(fd, buf, (size_t)cap - 1); close(fd);
+    if (n < 0) return -1; buf[n] = 0; return n;
+}
 
 #define FMT_MAGIC  0x4F465348u
 #define AUD_MAGIC  0x4F464155u
@@ -144,13 +149,19 @@ static int g_fbXOff = 113, g_fbRot = 270;
 static int fbdev_init(const char *path, int xoff, int rot) {
     g_fbFd = open(path, O_RDWR | O_CLOEXEC);
     if (g_fbFd < 0) { perror("open fb"); return 0; }
-    /* 面板尺寸/色深从 sysfs 读，读不到用 ioctl 兜底 */
-    FILE *f = fopen("/sys/class/graphics/fb0/virtual_size", "r");
-    if (f) { fscanf(f, "%d,%d", &g_fbW, &g_fbH); fclose(f); }
-    f = fopen("/sys/class/graphics/fb0/bits_per_pixel", "r");
-    if (f) { fscanf(f, "%d", &g_fbBpp); fclose(f); }
-    f = fopen("/sys/class/graphics/fb0/stride", "r");
-    if (f) { fscanf(f, "%d", &g_fbStride); fclose(f); }
+    /* 面板尺寸/色深从 sysfs 读（手写解析，fscanf 会拉进 glibc 2.38 的 __isoc23_* 符号） */
+    {
+        char buf[128];
+        int n = read_text("/sys/class/graphics/fb0/virtual_size", buf, sizeof buf);
+        if (n > 0) {
+            char *c = strchr(buf, ',');
+            if (c) { g_fbW = my_atoi(buf); g_fbH = my_atoi(c + 1); }
+        }
+        n = read_text("/sys/class/graphics/fb0/bits_per_pixel", buf, sizeof buf);
+        if (n > 0) g_fbBpp = my_atoi(buf);
+        n = read_text("/sys/class/graphics/fb0/stride", buf, sizeof buf);
+        if (n > 0) g_fbStride = my_atoi(buf);
+    }
     if (g_fbBpp == 0) g_fbBpp = 32;
     if (g_fbStride == 0) g_fbStride = g_fbW * (g_fbBpp / 8);
     size_t sz = (size_t)g_fbStride * g_fbH;
