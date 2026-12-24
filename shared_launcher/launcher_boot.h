@@ -25,6 +25,8 @@
 #include <unistd.h>
 #include <time.h>
 #include <sys/wait.h>
+#include <sys/statvfs.h>
+#include <sys/utsname.h>
 #include <errno.h>
 #include <signal.h>
 
@@ -51,6 +53,32 @@ static char g_token[256] = "";
 static int  g_feedback = 0;
 static char g_jvmHome[800] = SHARED_JRE;   /* 实际使用的 JVM 根：包内 jre 或共享 jre-pen */
 static int  g_jvmBundled = 0;
+static char g_appVersion[64] = "?";
+static int  g_screenW = 0, g_screenH = 0;   /* 由 launcher_ui 的 lb_ui_begin() 更新，用于日志 */
+
+/* 从包内 manifest.json 里取 "version": "x.y.z" */
+static void lb_read_app_version(const char *appdir)
+{
+    if (!appdir || !appdir[0]) return;
+    char p[700];
+    snprintf(p, sizeof(p), "%s/manifest.json", appdir);
+    FILE *f = fopen(p, "r");
+    if (!f) return;
+    char line[1024];
+    while (fgets(line, sizeof(line), f)) {
+        char *v = strstr(line, "\"version\"");
+        if (!v) continue;
+        v = strchr(v, ':');
+        if (!v) continue;
+        v++;
+        while (*v == ' ' || *v == '\t' || *v == '"') v++;
+        char *e = v; while (*e && *e != '"' && *e != ',' && *e != '\n') e++;
+        size_t len = (size_t)(e - v);
+        if (len > 0 && len < sizeof(g_appVersion)) { memcpy(g_appVersion, v, len); g_appVersion[len] = 0; }
+        break;
+    }
+    fclose(f);
+}
 
 /* 进度回调：stage 0=检查 1=下载 2=解压 3=启动 4=失败 */
 static void (*g_lb_progress)(int stage, long long cur, long long total) = 0;
@@ -297,21 +325,121 @@ static int lb_verify_jvm(void) {
     return 1;
 }
 
-/* 手动上传崩溃日志（主页「上传日志」按钮）。返回 0=成功, 非0=失败 */
+/* ---------------- 上传日志用的「更多信息」 ---------------- */
+
+static void lb_appendf(char *buf, size_t cap, size_t *n, const char *fmt, ...) {
+    if (*n + 1 >= cap) return;
+    va_list ap; va_start(ap, fmt);
+    vsnprintf(buf + *n, cap - *n, fmt, ap);
+    va_end(ap);
+    *n += strlen(buf + *n);
+}
+
+static long long lb_fs_mb(const char *path, int want_free) {
+    struct statvfs st;
+    if (statvfs(path, &st) != 0) return -1;
+    unsigned long long v = want_free ? (unsigned long long)st.f_bavail : (unsigned long long)st.f_blocks;
+    return (long long)(v * (unsigned long long)st.f_frsize / 1048576ULL);
+}
+
+/* JRE 版本（读 <jre>/release 里的 JAVA_VERSION="17.0.x"） */
+static void lb_jre_version(char *out, size_t cap) {
+    out[0] = 0;
+    char p[700];
+    snprintf(p, sizeof(p), "%s/release", g_jvmHome);
+    FILE *f = fopen(p, "r");
+    if (!f) return;
+    char line[512];
+    while (fgets(line, sizeof(line), f)) {
+        char *v = strstr(line, "JAVA_VERSION=");
+        if (!v) continue;
+        v += 13;
+        while (*v == '"' || *v == ' ') v++;
+        char *e = v; while (*e && *e != '"' && *e != '\n') e++;
+        size_t len = (size_t)(e - v);
+        if (len > 0 && len < cap) { memcpy(out, v, len); out[len] = 0; }
+        break;
+    }
+    fclose(f);
+}
+
+/* 生成一份人类可读的环境信息块（自动附在上传日志的开头）。
+   「更多信息」= 版本 / 设备 / 屏幕 / 系统 / 存储 / 运行环境 / 开机时长 / 日志路径 */
+static void lb_env_info(char *buf, size_t cap) {
+    size_t n = 0; buf[0] = 0;
+    char jre[64] = "";
+    lb_jre_version(jre, sizeof(jre));
+    struct utsname u;
+    int haveU = (uname(&u) == 0);
+    double upMin = -1;
+    FILE *f = fopen("/proc/uptime", "r");
+    if (f) {
+        /* 不能用 fscanf：glibc 2.38 头文件会把它重定向到 __isoc23_fscanf，
+           笔上 glibc 2.36 没这个符号（0.0.10 首次上机就是这个错）。
+           这里手工解析 "12345.67 8901.23" 的整数部分即可。 */
+        char b[128];
+        if (fgets(b, sizeof(b), f)) {
+            long sec = 0;
+            for (const char *q = b; *q >= '0' && *q <= '9'; ++q) sec = sec * 10 + (*q - '0');
+            upMin = (double)sec / 60.0;
+        }
+        fclose(f);
+    }
+    long long freeMb = lb_fs_mb("/userdisk", 1), totalMb = lb_fs_mb("/userdisk", 0);
+
+    lb_appendf(buf, cap, &n, "--- 环境信息（自动附带）---\n");
+    lb_appendf(buf, cap, &n, "应用: %s %s v%s\n", g_appName, g_appId, g_appVersion);
+    lb_appendf(buf, cap, &n, "设备: %s\n", g_deviceModel);
+    lb_appendf(buf, cap, &n, "屏幕: %dx%d\n", g_screenW, g_screenH);
+    if (haveU) lb_appendf(buf, cap, &n, "系统: Linux %s %s\n", u.release, u.machine);
+    if (freeMb >= 0) lb_appendf(buf, cap, &n, "存储: /userdisk 剩余 %lld MB / 共 %lld MB\n", freeMb, totalMb);
+    lb_appendf(buf, cap, &n, "运行环境: %s%s%s\n",
+               g_jvmBundled ? "包内内嵌 JRE" : "共享 /userdisk/shared/jre-pen",
+               jre[0] ? " " : "", jre);
+    lb_appendf(buf, cap, &n, "开机: %.0f 分钟\n", upMin);
+    lb_appendf(buf, cap, &n, "日志: %s\n", g_logPath);
+    lb_appendf(buf, cap, &n, "--- 用户描述 ---\n");
+}
+
+/* 手动上传日志（主页「上传日志」按钮）。desc=用户填的问题描述（可空）。
+   返回 0=成功, 非0=失败 */
 #ifndef LB_TEST_SKIP_UPLOAD
-static int lb_manual_upload_log(void)
+static int lb_manual_upload_log(const char *desc)
 {
     if (g_logPath[0] == 0 || !lb_exists(g_logPath)) { lb_log("manual-upload: no log file"); return -1; }
     if (strstr(g_logUrl, "PLACEHOLDER") != NULL) { lb_log("manual-upload: no server url"); return -2; }
-    char cmd[2400];
+    if (!desc) desc = "";
+
+    /* 上传内容 = 环境信息 + 用户描述 + 原日志，写到临时文件；描述另放一份给服务端行头（多行只取首行） */
+    char infob[1800]; lb_env_info(infob, sizeof(infob));
+    char tmpf[600], desf[600];
+    snprintf(tmpf, sizeof(tmpf), "%s/.upload_body.txt", SHARED_LOGS);
+    snprintf(desf, sizeof(desf), "%s/.upload_desc.txt", SHARED_LOGS);
+    FILE *o = fopen(tmpf, "w");
+    if (o) {
+        fputs(infob, o);
+        fputs(desc, o); fputc('\n', o);
+        fputs("--- 日志 ---\n", o);
+        FILE *i = fopen(g_logPath, "r");
+        if (i) { char b[4096]; size_t k; while ((k = fread(b, 1, sizeof(b), i)) > 0) fwrite(b, 1, k, o); fclose(i); }
+        fclose(o);
+    }
+    o = fopen(desf, "w");
+    if (o) {
+        for (const char *p = desc; *p; ++p) { fputc(*p == '\n' || *p == '\r' ? ' ' : *p, o); }
+        fclose(o);
+    }
+
+    char cmd[2600];
     snprintf(cmd, sizeof(cmd),
              "curl -sS -f --cacert " SHARED_ROOT "/server.crt --connect-timeout 8 --max-time 60 "
              "-H \"X-Launcher-Token: %s\" "
-             "-F \"device=%s\" -F \"app=%s\" -F \"kind=manual\" "
+             "-F \"device=%s\" -F \"app=%s\" -F \"kind=manual\" -F \"reason=<%s\" "
              "-F \"log=@%s\" \"%s\" >/dev/null 2>&1",
-             g_token, g_deviceModel, g_appId, g_logPath, g_logUrl);
+             g_token, g_deviceModel, g_appId, desf, tmpf, g_logUrl);
     int rc = lb_run_poll(cmd, 0, 0, 5);
-    lb_log("manual-log-upload rc=%d", rc);
+    lb_log("manual-log-upload rc=%d desc=%d chars", rc, (int)strlen(desc));
+    remove(tmpf); remove(desf);
     return rc;
 }
 #endif
@@ -337,6 +465,14 @@ static void lb_upload_crash_log(const char *reason)
              g_token, g_deviceModel, g_appId, reason, g_logPath, g_logUrl);
     int rc = lb_run_poll(cmd, 0, 0, 5);
     lb_log("crash-log-upload rc=%d (%s)", rc, reason);
+}
+
+/* 只检查共享 JVM 是否已装好（不下载）。游戏启动器用这个：缺了就提示去「Java 运行环境」应用安装。 */
+static int lb_jvm_ready(void) {
+    if (g_jvmBundled) return 1;
+    /* 只看文件在不在：是否完整由「Java 运行环境」应用安装时校验并写标记。
+       游戏启动不做网络校验，避免没网时卡在 sha256 清单下载。 */
+    return lb_exists(SHARED_JVM_SO);
 }
 
 /* 下载并解压共享 JVM。返回 1=可用, 0=失败 */
@@ -464,6 +600,7 @@ static void launcher_boot(const char *appid, const char *appname, const char *ap
     }
     lb_read_conf();
     lb_device_model();
+    lb_read_app_version(appdir);
     /* 优先包内 JRE：<appdir>/of_game/share/jre */
     if (appdir && appdir[0]) {
         char bj[700];

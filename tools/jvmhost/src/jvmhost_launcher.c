@@ -81,7 +81,7 @@ static int start_jvm(const char *javaHome, const char *classPath) {
     snprintf(optCp, sizeof(optCp), "-Djava.class.path=%s", classPath);
 
     static char optUserHome[700], optAssets[700], optSkiko[700], optGlesLib[700];
-    snprintf(optUserHome, sizeof(optUserHome), "-Duser.home=/tmp/rwxhome");
+    snprintf(optUserHome, sizeof(optUserHome), "-Duser.home=/userdisk/rwxhome");
     snprintf(optAssets, sizeof(optAssets), "-Drwx.assetsDir=%s/of_game/share/assets", g_appDir);
     snprintf(optSkiko, sizeof(optSkiko), "-Djava.io.tmpdir=/tmp/rwxtmp");
     snprintf(optGlesLib, sizeof(optGlesLib), "-Drwx.libdir=%s/of_game/share/lib", g_appDir);
@@ -192,9 +192,23 @@ static int rwx_job(void)
                 if (!h2) fprintf(stderr, "[jvmhost] stub %s failed: %s\n", stubNames[i], dlerror());
             }
         }
-        mkdir("/tmp/rwxhome", 0777);
+        /* 数据持久化：RWX 的存档/模组/设置都放在 user.home 下（XDG_DATA_HOME 未设时走
+           $HOME/.local/share/rwx）。/tmp 是 tmpfs，重启即丢，所以把 home 放到 /userdisk。
+           首次切换到新目录时，把 /tmp/rwxhome 里已有的数据搬过去（兼容老版本留下的）。 */
+        mkdir("/userdisk", 0777);
+        mkdir("/userdisk/rwxhome", 0777);
+        mkdir("/userdisk/rwxhome/.local", 0777);
+        mkdir("/userdisk/rwxhome/.local/share", 0777);
+        chmod("/userdisk/rwxhome", 0777);
+        if (access("/userdisk/rwxhome/.local/share/rwx", F_OK) != 0 && access("/tmp/rwxhome", F_OK) == 0) {
+            if (system("cp -a /tmp/rwxhome/. /userdisk/rwxhome/ 2>/dev/null") != 0)
+                fprintf(stderr, "[jvmhost] migrate /tmp/rwxhome -> /userdisk/rwxhome failed\n");
+            else
+                fprintf(stderr, "[jvmhost] migrated /tmp/rwxhome -> /userdisk/rwxhome\n");
+        }
         mkdir("/tmp/rwxtmp", 0777);
-        setenv("HOME", "/tmp/rwxhome", 1);
+        setenv("HOME", "/userdisk/rwxhome", 1);
+        setenv("XDG_DATA_HOME", "/userdisk/rwxhome/.local/share", 1);
         const char *fconf = getenv("RWX_FONTCONFIG");
         if (!fconf) {
             snprintf(fconfBuf, sizeof(fconfBuf), "/tmp/rwx_fonts.conf");
@@ -317,9 +331,11 @@ int main(int argc, char **argv) {
     of_game_set_render_size(of_game_width(), of_game_height(), false);
     lb_ui_attach();
 
-    while (!lb_ensure_jvm()) {
-        lb_log("boot: shared JVM unavailable, waiting for retry");
-        if (!lb_ui_wait_retry(4)) { of_game_mark_boot_failed(); return 1; }
+    /* 游戏包不再自带/下载 Java：运行环境由独立的「Java 运行环境」应用释放。
+       没装好就提示用户去打开那个应用（点了会重新检测）。 */
+    while (!lb_jvm_ready()) {
+        lb_log("boot: Java runtime missing, ask user to open the Java Runtime app");
+        if (!lb_ui_wait_need_java()) { of_game_mark_boot_failed(); return 1; }
     }
 
     /* 启动器主页：等用户点「启动游戏」按钮 */

@@ -63,9 +63,22 @@ object PenApp {
             scheduler = scheduler,
             presenter = GameFramePresenter { },
             options = options,
-            onQuit = {},
+            // 主菜单「退出」：桌面版是关窗口，笔上必须真的结束 JVM 子进程，
+            // 父启动器看到子进程 rc=0 后正常收尾、返回桌面。
+            onQuit = {
+                Thread {
+                    Thread.sleep(200)   // 等 quitApp() 里的存档/清理跑完
+                    Runtime.getRuntime().halt(0)
+                }.apply { isDaemon = true }.start()
+            },
         )
-        scene = ImageComposeScene(width, height, Density(1f), composeDispatcher) {
+        // 分辨率自适配：比 266 高的屏（X7P 936x280、X8 936x280）按高度等比放大 dp，
+        // dp 高度仍归一到 266 → 与 X7 完全同一套布局，只是整屏放大到等比例。
+        // 比 266 矮的屏（P5 936x234）保持 1.0 → 走 0.0.5 的「矮屏/密集」紧凑排版，
+        // 不会再按 266 的尺寸硬塞进 234 里把内容顶出屏。
+        val refH = 266f
+        val uiDensity = if (height >= 266) height.toFloat() / refH else 1f
+        scene = ImageComposeScene(width, height, Density(uiDensity), composeDispatcher) {
             AppContent()
         }
     }
