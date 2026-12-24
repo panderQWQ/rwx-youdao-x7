@@ -25,6 +25,7 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
+#include <sys/syscall.h>
 #include <sys/stat.h>
 #include <signal.h>
 #include <linux/input.h>
@@ -35,6 +36,15 @@
 #endif
 
 static int my_atoi(const char *p) { int v=0; while (*p>='0' && *p<='9') { v=v*10+(*p-'0'); ++p; } return v; }
+
+/* glibc < 2.27 没有 memfd_create（CV1826 是 2.23）：直接走 syscall，别链接进新符号。 */
+static int pen_memfd_create(const char *name, unsigned int flags) {
+#ifdef __NR_memfd_create
+    return (int)syscall(__NR_memfd_create, name, flags);
+#else
+    (void)name; (void)flags; errno = ENOSYS; return -1;
+#endif
+}
 static int read_text(const char *path, char *buf, int cap) {
     int fd = open(path, O_RDONLY); if (fd < 0) return -1;
     int n = (int)read(fd, buf, (size_t)cap - 1); close(fd);
@@ -60,12 +70,13 @@ typedef struct {
 } IpcMsg;
 
 
+static int g_w = 960, g_h = 266;
+
 #ifdef PENHOST_HAVE_DRM
 /* ---------- DRM/KMS 显示输出（no-OpenFalcon 时自己接管屏幕） ----------
  * 面板原生 mode 480x960（竖）；UI 是 960x266 横屏窗口，位于面板 x=113..379 这一带
  * （由 OpenFalcon 的触摸映射反推：screen_x = 960-raw_y, screen_y = raw_x-113）。
  * 直接把 960x266 按该映射转置写进 480x960 的 dumb buffer，扫描时不需要任何旋转。 */
-static int g_w = 960, g_h = 266;
 static int g_drmFd = -1;
 static uint32_t g_drmCrtc = 0, g_drmConn = 0, g_drmFb = 0;
 static uint32_t *g_drmMap = NULL;
@@ -282,7 +293,7 @@ static int make_shm(int w, int h) {
     size_t fb = (size_t)w * h * 4;
     size_t fbal = (fb + PAGE - 1) & ~(size_t)(PAGE - 1);
     g_mapSize = PAGE + fbal * 2;
-    g_shmFd = memfd_create("penhost-fb", 0);
+    g_shmFd = pen_memfd_create("penhost-fb", 0);
     if (g_shmFd < 0) { perror("memfd"); return 0; }
     if (ftruncate(g_shmFd, (off_t)g_mapSize) != 0) { perror("ftruncate"); return 0; }
     g_map = mmap(NULL, g_mapSize, PROT_READ | PROT_WRITE, MAP_SHARED, g_shmFd, 0);
@@ -303,7 +314,7 @@ static int make_shm(int w, int h) {
 
 static int make_audio(void) {
     size_t sz = 48 + 32 + 32 + 8192 * 2 * 2 + 64;
-    g_audioFd = memfd_create("penhost-audio", 0);
+    g_audioFd = pen_memfd_create("penhost-audio", 0);
     if (g_audioFd < 0) return 0;
     ftruncate(g_audioFd, (off_t)sz);
     void *m = mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_SHARED, g_audioFd, 0);
