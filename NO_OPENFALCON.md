@@ -95,6 +95,7 @@ penhost --game <appdir>/of_game/bin/game_arm64 --app-dir <appdir>         --drm 
 
 ### CVI / CV1826（armv7l, glibc 2.23）还缺什么
 
+0. **armv7 交叉 sysroot 还不完整**：本机 `_work/noof/armv7tk` 里的 armhf 工具链只解了 gcc/binutils/libc，`linux-libc-dev` 的 `asm/` 头是悬空符号链接（指向不存在的 `usr/lib/linux/uapi/arm/asm`），`/usr/include/linux` 也没有——直接在 sysroot 里 `arm-linux-gnueabihf-gcc penhost.c` 会在 `<asm/errno.h>` 上失败。需要补一份完整的 armhf sysroot（linux-libc-dev-armhf-cross + 正确 uapi 路径，或从 X5/CV1826 真机 `/usr/include` 抄）。
 1. **libjvm.so**：当前 `/userdisk/shared/jre-pen` 是 aarch64 的 JDK25；CV1826 需要 armv7l + glibc 2.23 的 JRE（OpenJDK 没有官方 building 之外的 32 位 glibc2.23 包，需要自己找 Zero/Client VM 或换轻量 JVM）。
 2. **libskiko**：Skiko 没有 linux-arm32 产物（maven 只有 linux-arm64）；要么自编 skiko for arm32，要么在 arm32 上只用 Composer 的 raster 路径（native skiko 必须有 .so）。
 3. **game_arm64 要重编成 game_arm32**：`tools/penhost` + jvmhost 是 C，交叉编译 armv7 即可；但 jni.h 和 JVM 调用必须按 armv7 ABI。
