@@ -29,8 +29,10 @@
 #include <signal.h>
 #include <linux/input.h>
 #include <poll.h>
+#ifdef PENHOST_HAVE_DRM
 #include <xf86drm.h>
 #include <xf86drmMode.h>
+#endif
 
 static int my_atoi(const char *p) { int v=0; while (*p>='0' && *p<='9') { v=v*10+(*p-'0'); ++p; } return v; }
 
@@ -53,6 +55,7 @@ typedef struct {
 } IpcMsg;
 
 
+#ifdef PENHOST_HAVE_DRM
 /* ---------- DRM/KMS 显示输出（no-OpenFalcon 时自己接管屏幕） ----------
  * 面板原生 mode 480x960（竖）；UI 是 960x266 横屏窗口，位于面板 x=113..379 这一带
  * （由 OpenFalcon 的触摸映射反推：screen_x = 960-raw_y, screen_y = raw_x-113）。
@@ -122,6 +125,57 @@ static void drm_present(uint32_t *src, int w, int h) {
             else { px = sx; py = sy; }
             if (px < 0 || px >= g_drmW || py < 0 || py >= g_drmH) continue;
             g_drmMap[py * g_drmW + px] = p;
+        }
+    }
+}
+
+#else
+/* 没有 libdrm 的构建（armv7/CVI）：DRM 路径不编译，只用 fbdev */
+#endif
+
+
+/* ---------- FBDEV 输出（CVI / CV1826 等无 DRM 的老机型） ----------
+ * /dev/fb0 的 virtual_size 是面板尺寸（竖屏），按同样的 tp 映射转置写入。 */
+static int g_fbW = 0, g_fbH = 0, g_fbBpp = 0, g_fbStride = 0;
+static uint8_t *g_fbMap = NULL;
+static int g_fbFd = -1;
+static int g_fbXOff = 113, g_fbRot = 270;
+
+static int fbdev_init(const char *path, int xoff, int rot) {
+    g_fbFd = open(path, O_RDWR | O_CLOEXEC);
+    if (g_fbFd < 0) { perror("open fb"); return 0; }
+    /* 面板尺寸/色深从 sysfs 读，读不到用 ioctl 兜底 */
+    FILE *f = fopen("/sys/class/graphics/fb0/virtual_size", "r");
+    if (f) { fscanf(f, "%d,%d", &g_fbW, &g_fbH); fclose(f); }
+    f = fopen("/sys/class/graphics/fb0/bits_per_pixel", "r");
+    if (f) { fscanf(f, "%d", &g_fbBpp); fclose(f); }
+    f = fopen("/sys/class/graphics/fb0/stride", "r");
+    if (f) { fscanf(f, "%d", &g_fbStride); fclose(f); }
+    if (g_fbBpp == 0) g_fbBpp = 32;
+    if (g_fbStride == 0) g_fbStride = g_fbW * (g_fbBpp / 8);
+    size_t sz = (size_t)g_fbStride * g_fbH;
+    g_fbMap = mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_SHARED, g_fbFd, 0);
+    if (g_fbMap == MAP_FAILED) { perror("mmap fb"); g_fbMap = NULL; return 0; }
+    g_fbXOff = xoff; g_fbRot = rot;
+    fprintf(stderr, "[penhost] fbdev %dx%d bpp=%d stride=%d\n", g_fbW, g_fbH, g_fbBpp, g_fbStride);
+    return 1;
+}
+
+static void fbdev_present(uint32_t *src, int w, int h) {
+    if (!g_fbMap) return;
+    for (int sy = 0; sy < h; ++sy) {
+        for (int sx = 0; sx < w; ++sx) {
+            uint32_t p = src[sy * w + sx];
+            int px, py;
+            if (g_fbRot == 270) { px = g_fbXOff + sy; py = g_fbH - 1 - sx; }
+            else if (g_fbRot == 90) { px = g_fbXOff + sy; py = sx; }
+            else { px = sx; py = sy; }
+            if (px < 0 || px >= g_fbW || py < 0 || py >= g_fbH) continue;
+            if (g_fbBpp == 32) ((uint32_t *)(g_fbMap + (size_t)py * g_fbStride))[px] = p;
+            else if (g_fbBpp == 16) {
+                uint32_t r = (p >> 19) & 0x1F, gg = (p >> 10) & 0x3F, b = (p >> 3) & 0x1F;
+                ((uint16_t *)(g_fbMap + (size_t)py * g_fbStride))[px] = (uint16_t)((r << 11) | (gg << 5) | b);
+            }
         }
     }
 }
@@ -253,6 +307,7 @@ int main(int argc, char **argv) {
     int shotAt[32]; int nShotAt = 0;
     const char *shotAtArg = NULL;
     const char *drmPath = NULL;
+    const char *fbPath = NULL;
     const char *drmDump = NULL;
     int drmDumpFrame = 0;
     struct { int frame; int x, y; int done; } taps[16]; int nTaps = 0;
@@ -270,6 +325,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--tpxoff") && i + 1 < argc) g_tpXOff = my_atoi(argv[++i]);
         else if (!strcmp(argv[i], "--shot-at") && i + 1 < argc) shotAtArg = argv[++i];
         else if (!strcmp(argv[i], "--drm") && i + 1 < argc) drmPath = argv[++i];
+        else if (!strcmp(argv[i], "--fb") && i + 1 < argc) fbPath = argv[++i];
         else if (!strcmp(argv[i], "--drm-dump") && i + 1 < argc) { drmDump = argv[++i]; drmDumpFrame = my_atoi(argv[++i]); }
         else if (!strcmp(argv[i], "--tap") && i + 1 < argc && nTaps < 16) {
             const char *q = argv[++i];
@@ -299,7 +355,12 @@ int main(int argc, char **argv) {
             if (*p == ',') ++p;
         }
     }
+#ifdef PENHOST_HAVE_DRM
     if (drmPath) drm_init(drmPath, 480, 960, 107, 270);
+#else
+    (void)drmPath;
+#endif
+    if (fbPath) fbdev_init(fbPath, 113, 270);
     if (!make_shm(g_w, g_h)) return 1;
     make_audio();
     int sp[2];
@@ -356,6 +417,11 @@ int main(int argc, char **argv) {
         }
         if (msg.type == 1) { /* FRAME_PRESENTED */
             ++frames;
+            if (g_fbMap) {
+                int slot = (int)(msg.param1 & 1);
+                fbdev_present((uint32_t *)(g_map + g_hdr->uiOffset[slot]), g_w, g_h);
+            }
+#ifdef PENHOST_HAVE_DRM
             if (g_drmMap) {
                 int slot = (int)(msg.param1 & 1);
                 drm_present((uint32_t *)(g_map + g_hdr->uiOffset[slot]), g_w, g_h);
@@ -374,6 +440,7 @@ int main(int argc, char **argv) {
                     drmDump = NULL;
                 }
             }
+#endif
             for (int ti = 0; ti < nTaps; ++ti) {
                 if (!taps[ti].done && taps[ti].frame == frames) {
                     taps[ti].done = 1;
@@ -422,10 +489,12 @@ int main(int argc, char **argv) {
     }
     kill(pid, SIGTERM);
     waitpid(pid, NULL, 0);
+#ifdef PENHOST_HAVE_DRM
     if (g_drmFd >= 0) {
         drmModeSetCrtc(g_drmFd, g_drmCrtc, 0, 0, 0, NULL, 0, NULL);  /* 还屏给系统 */
         drmDropMaster(g_drmFd);
         close(g_drmFd);
     }
+#endif
     return 0;
 }

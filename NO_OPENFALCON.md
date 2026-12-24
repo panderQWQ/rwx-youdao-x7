@@ -82,6 +82,7 @@ penhost --game <appdir>/of_game/bin/game_arm64 --app-dir <appdir>         --drm 
 | IPC | `socketpair(AF_UNIX, SOCK_SEQPACKET)`，子端在 exec 前清 `FD_CLOEXEC` | 帧事件（type 1）、退出（type 2）都能收到 |
 | 音频 | memfd + `OfGameAudioRing` 头（magic `OFAU`/48k/2ch/8192 帧） | 游戏侧不报错（静音） |
 | 显示 | `drmSetMaster` + `CREATE_DUMB` + `AddFB` + `SetCrtc`，480×960 dumb buffer；把 960×266 转置写进 x=113 起的窗口 | 真机屏幕能看到「游戏启动器」页面；转置方向对了（验证图见下） |
+| 显示（无 DRM 机型） | `--fb /dev/fb0`：读 sysfs virtual_size/bits_per_pixel/stride，mmap 后同样转置写 32/16bpp | 代码已写（`PENHOST_HAVE_DRM` 未定义时编 fbdev-only 版），尚未在 CVI 实机验证 |
 | 触摸 | 读 `/dev/input/event4`（hyn_ts）`ABS_MT_POSITION_X/Y` + `TRACKING_ID` + `BTN_TOUCH`，`SYN_REPORT` 后才发 DOWN（坐标要等到 SYN 才齐） | 真机点「启动游戏」→ 能进 JVM，帧率 33–44 fps |
 | 语言 | 自己 `setenv LANG/LC_ALL=zh_CN.utf8` | 界面中文（之前是英文） |
 | GPU 库路径 | 子进程 `LD_LIBRARY_PATH` 补 `<openfalcon>/current/gpu-runtime/mali/lib` | skiko 的 libGL.so.1 / libmali 能找到 |
@@ -97,5 +98,5 @@ penhost --game <appdir>/of_game/bin/game_arm64 --app-dir <appdir>         --drm 
 1. **libjvm.so**：当前 `/userdisk/shared/jre-pen` 是 aarch64 的 JDK25；CV1826 需要 armv7l + glibc 2.23 的 JRE（OpenJDK 没有官方 building 之外的 32 位 glibc2.23 包，需要自己找 Zero/Client VM 或换轻量 JVM）。
 2. **libskiko**：Skiko 没有 linux-arm32 产物（maven 只有 linux-arm64）；要么自编 skiko for arm32，要么在 arm32 上只用 Composer 的 raster 路径（native skiko 必须有 .so）。
 3. **game_arm64 要重编成 game_arm32**：`tools/penhost` + jvmhost 是 C，交叉编译 armv7 即可；但 jni.h 和 JVM 调用必须按 armv7 ABI。
-4. **显示**：CV1826 是 FBDEV（/dev/fb0），不是 DRM/KMS → penhost 得加一条 fbdev 输出路径（`mmap /dev/fb0` + 自己转置，跟 DRM 的 dumb buffer 逻辑一样）。
+4. **显示**：CV1826 是 FBDEV（/dev/fb0），不是 DRM/KMS → penhost 已加 `--fb /dev/fb0` 输出路径（读 sysfs、mmap、转置写 32/16bpp），但**还没在 CV1826 实机验证**。
 5. **输入**：FBDEV 机型走 tslib（`TSLIB_TSDEVICE`），要读 `/dev/input/event*` 还是直接 tslib 需要确认。
