@@ -63,3 +63,39 @@ game_arm64 --subengine --profile <device_profile.json> --socket <sock> --app <ap
 短期建议：保留 OpenFalcon 依赖（当前），在分支上做**权限探测 + 独立宿主原型**（先从 X7 上 `/dev/input` + `/dev/dri` 起），
 确认可跑通「一个 C 程序起来 -> 打开一个窗口 -> 收到触摸」再往移植里接。
 CVI 机型需要单独 armv7l 目标，不是改个开关的事。
+
+---
+
+## 进展（X7 真机已跑通原型）
+
+`tools/penhost/penhost.c` 已经能在**完全不依赖 OpenFalcon** 的情况下把原版 `game_arm64` 拉起来：
+
+```
+penhost --game <appdir>/of_game/bin/game_arm64 --app-dir <appdir>         --drm /dev/dri/card0 --input /dev/input/event4 --tpdir 270 --tpxoff 113
+```
+
+实测结果（X7，960×266，OpenFalcon 的 miniapp/weston 还在跑的时候）：
+
+| 项 | 做法 | 结果 |
+|---|---|---|
+| 帧缓冲 | 自己 `memfd_create` + mmap，按 `OfGameShmHeader` 填 header（magic `OFSH`、960×266、双 slot），`OPENFALCON_SHM_FD` 传下去 | `game_arm64` 原样启动，`of_game_init()` 直接成功 |
+| IPC | `socketpair(AF_UNIX, SOCK_SEQPACKET)`，子端在 exec 前清 `FD_CLOEXEC` | 帧事件（type 1）、退出（type 2）都能收到 |
+| 音频 | memfd + `OfGameAudioRing` 头（magic `OFAU`/48k/2ch/8192 帧） | 游戏侧不报错（静音） |
+| 显示 | `drmSetMaster` + `CREATE_DUMB` + `AddFB` + `SetCrtc`，480×960 dumb buffer；把 960×266 转置写进 x=113 起的窗口 | 真机屏幕能看到「游戏启动器」页面；转置方向对了（验证图见下） |
+| 触摸 | 读 `/dev/input/event4`（hyn_ts）`ABS_MT_POSITION_X/Y` + `TRACKING_ID` + `BTN_TOUCH`，`SYN_REPORT` 后才发 DOWN（坐标要等到 SYN 才齐） | 真机点「启动游戏」→ 能进 JVM，帧率 33–44 fps |
+| 语言 | 自己 `setenv LANG/LC_ALL=zh_CN.utf8` | 界面中文（之前是英文） |
+| GPU 库路径 | 子进程 `LD_LIBRARY_PATH` 补 `<openfalcon>/current/gpu-runtime/mali/lib` | skiko 的 libGL.so.1 / libmali 能找到 |
+
+**已知限制（原型阶段）**
+- `drmSetMaster` 在 OpenFalcon 的 miniapp 还活着时会 `Device or resource busy`——这条路径本来就是给「没有 OpenFalcon」的机器用的；有 Falcon 时走原路。
+- 帧传输是 CPU 逐像素转置（960×266 ≈ 25 万像素/帧，40fps 下可接受），没上 GPU/双缓冲 page flip。
+- 还没有触摸在「有 OpenFalcon 的这张机器上」的完整验证：`/dev/input/event4` 被 miniapp 读着，evdev 事件能收到；合起来跑过一趟「自造显示 + evdev 点击 → 进主菜单」。
+- 只有 aarch64。CV1826/CVI（armv7l, glibc 2.23）还需要：
+
+### CVI / CV1826（armv7l, glibc 2.23）还缺什么
+
+1. **libjvm.so**：当前 `/userdisk/shared/jre-pen` 是 aarch64 的 JDK25；CV1826 需要 armv7l + glibc 2.23 的 JRE（OpenJDK 没有官方 building 之外的 32 位 glibc2.23 包，需要自己找 Zero/Client VM 或换轻量 JVM）。
+2. **libskiko**：Skiko 没有 linux-arm32 产物（maven 只有 linux-arm64）；要么自编 skiko for arm32，要么在 arm32 上只用 Composer 的 raster 路径（native skiko 必须有 .so）。
+3. **game_arm64 要重编成 game_arm32**：`tools/penhost` + jvmhost 是 C，交叉编译 armv7 即可；但 jni.h 和 JVM 调用必须按 armv7 ABI。
+4. **显示**：CV1826 是 FBDEV（/dev/fb0），不是 DRM/KMS → penhost 得加一条 fbdev 输出路径（`mmap /dev/fb0` + 自己转置，跟 DRM 的 dumb buffer 逻辑一样）。
+5. **输入**：FBDEV 机型走 tslib（`TSLIB_TSDEVICE`），要读 `/dev/input/event*` 还是直接 tslib 需要确认。
