@@ -189,3 +189,41 @@ hello from arm32 jre: 17.0.17 arch=arm     ← 跑 -cp Hello，Java 17 的 class
 
 - **JRE17 的 `java` 是 arm32、但 class 是 JVM_25 的**：core/ui/desktop 现在 `jvmTarget JVM_25`，要降到 JVM_17（`javac --release 17` 能过，core/ui 里没用到 Java 18+ API，唯一一处 `reversed()` 是 Kotlin 的）。
 - **X7 的 arm32 未对齐 LDM 崩（JRE11）**：CV1826 是自己的内核，是否允许未对齐访问未知，要在真机上试；JRE17 走的是同一条路（Server VM），在 X7 是能跑的（说明 JRE17 的 libjvm 没有那种未对齐 ldm 代码路径）。
+
+---
+
+## 进展（2026-12-27，skiko arm32 已编出，arm32 全家桶只差 skia 模块）
+
+### 1. armv7 交叉编译环境补齐（本机 aarch64 PC 上）
+
+- **g++ for armv7**：从 `deb.debian.org/debian/pool/main/g/gcc-14-cross/g++-14-arm-linux-gnueabihf_14.2.0-19cross1_arm64.deb` 解出 `cc1plus` + `arm-linux-gnueabihf-g++-14`，放进 `_work/noof/armv7tk/root`。之前的 `cc1plus` 是坏的（一编 C++ 就段错误），换掉后正常。
+  - 运行时需要 `LD_LIBRARY_PATH=_work/noof/armv7tk/root/usr/lib/aarch64-linux-gnu`（binutils 要找 libbfd-2.44-armhf.so）。
+  - wrapper：`_work/noof/armcc.sh`（C）/ `_work/noof/armcxx.sh`（C++）。
+- **必须 `-D_TIME_BITS=32 -D_FILE_OFFSET_BITS=32`**：glibc 2.41 的 C++ 头默认 `_TIME_BITS=64`，会把 `fcntl/stat` 编成 `__fcntl_time64` 等 glibc 2.23 没有的符号。加了这两个宏后 arm32 产物只要 `GLIBC_2.4~2.17`。
+- **libstdc++ 用 Xenial 的 GCC 5 那份**（`libstdc++-5-dev_5.3.1-14ubuntu2_armhf.deb`，`x5dev/stdcxx5_x/.../libstdc++.a`）：gcc-14 的 libstdc++.a 会引 `__isoc23_strtoul` / `__clock_gettime64`（glibc 2.38/2.34），2.23 上没有。
+- **X11/GL/图形头**：从树莓派 `/usr/include` 拷的 `harfbuzz/unicode/freetype2/fontconfig/GL/X11/KHR/EGL/GLES*` 放到 `_work/noof/sysinc`，另从 Xenial 补了 `X11/extensions/Xrandr.h`（libxrandr-dev）、`Xrender.h`（libxrender-dev）。
+
+### 2. skiko JNI 的 cpp 已经 66/66 编成 armv7 `.o`
+
+`_work/noof/build_skiko_arm32.sh`：`skiko-0.150.1` 的 `commonMain/cpp/common` + `jvmMain/cpp/common` + `awtMain/cpp/linux`（67 个 `.cc`）。
+
+需要改的几处（都在 arm32 上才暴露）：
+1. `awtMain/cpp/include/jni_helpers.h`：`fromJavaPointer/toJavaPointer` 用的是 `reinterpret_cast<T>(uintptr_t)`，32 位下指针和被 cast 类型宽度不一致 → 报 invalid cast。改成 C 风格 `(T)(uintptr_t)(ptr)`。
+2. 必须定义 `-DSK_BUILD_FOR_LINUX`（不然 `xrandr_utils.h` 整段被 `#if` 掉，display.cc 找不到 `XRRScreenResources`）和 `-D_GLIBCXX_USE_CXX11_ABI=0`（skiko 官方 Linux 也是这个 ABI）。
+3. 两个同名 `stubs.cc`：`jvmMain/cpp/common/stubs.cc` 和 `awtMain/cpp/linux/stubs.cc` 覆盖成同一个 `stubs.o`。要分别编：`stubs_jvm.o`（JNI 桩）+ `stubs_linux.o`（`__warn_memset_zero_len` 弱符号）。
+4. 链接时用 Xenial 的 libstdc++，`-Wl,--unresolved-symbols=ignore-all`（剩下的都是 `hb_/FT_/png_/Fc*/u_/X11` 这些运行期由设备自带 so 提供的符号）。
+
+实测：`skiko_test_arm32c.so` 7.5MB，导出 1458 个 `Java_org_jetbrains_*` JNI 符号，GLIBC 版本最高只到 2.17（`libc.so.6` 还只有 2.4/2.7/2.17 三个版本需求）。
+
+### 3. skia 的 arm32 静态库
+
+- 树莓派（A+，1 核）上 `libskia.a` + `libskcms.a` 已编好（13.9MB），已拷回 `_work/noof/libskia_arm32.a`。
+- **还没编完的是 skia 的模块库**：`skparagraph`、`skshaper`、`skunicode_core/icu`、`skottie`、`sksg`、`skresources`、`svg`、`jsonreader`（214 个目标，Pi 上 `ninja -j1` 在跑，日志 `~/skbuild/skia_build2.log`）。skiko 的连接 `skia` 静态库里有引用这些的地方（`SkParagraph`、`SkShaper`），所以 `libskiko-linux-arm32.so` 的最终链接要等它们出来。
+- 注意 skia 在 Pi 上配的是 `skia_use_system_* = true`（用系统 harfbuzz/icu/freetype/png），和 PC 上那份 `args.gn`（`skia_use_system_* = false`）不是同一套配置，两边产物不能混用。
+
+### 4. arm32 penhost 已能编（FBDEV 路线）
+
+- `_work/noof/penhost_arm32`（71KB，动态，GLIBC_2.4）/ `penhost_arm32_static`（483KB，静态）。
+- 编法：`bash _work/noof/armcc.sh -D_TIME_BITS=32 -O2 -o penhost_arm32 <repo>/tools/penhost/penhost.c`。
+- qemu 实测 `--help` 正常（说明里参数解析 / memfd_create syscall / 无 libdrm 分支都在）。qemu-user 在这台 PC 上不能跑动态链接的 arm32 程序（主机的 16K page size，qemu 把段映射报 "failed to map segment"），要看逻辑只能编静态版：`-static` 已能做，`qemu-arm penhost_arm32_static --help` OK。
+- 显示走 `--fb /dev/fb0`（读 sysfs virtual_size / bpp / stride、mmap、转置写）；**CV1826 真机还没验证**（没有机器）。
