@@ -227,3 +227,31 @@ hello from arm32 jre: 17.0.17 arch=arm     ← 跑 -cp Hello，Java 17 的 class
 - 编法：`bash _work/noof/armcc.sh -D_TIME_BITS=32 -O2 -o penhost_arm32 <repo>/tools/penhost/penhost.c`。
 - qemu 实测 `--help` 正常（说明里参数解析 / memfd_create syscall / 无 libdrm 分支都在）。qemu-user 在这台 PC 上不能跑动态链接的 arm32 程序（主机的 16K page size，qemu 把段映射报 "failed to map segment"），要看逻辑只能编静态版：`-static` 已能做，`qemu-arm penhost_arm32_static --help` OK。
 - 显示走 `--fb /dev/fb0`（读 sysfs virtual_size / bpp / stride、mmap、转置写）；**CV1826 真机还没验证**（没有机器）。
+
+---
+
+## 进展（2026-12-28 凌晨）：libskiko-linux-arm32.so 已链出来
+
+绕过树莓派单核的等待：把树莓派那份 `out/arm32` 的 ninja 命令导出成文本（`ninja -t commands`），在本机 4 核上照着重放，170 个 skia 模块对象 40 分钟都编完了（skparagraph/skshaper/skunicode/skottie/sksg/skresources/svg/jsonreader/skcms）。
+
+补的东西（详见 `tools/skiko_arm32/`）：
+1. `build_skia_mod_arm32.sh`：重放 skia 模块编译（`-I sysinc` 补图形头）。
+2. `build_skia_pathops_arm32.sh` + `libpathops.a`：`libskia.a` 里**没有** pathops 的对象（skia 的 libskia.a 默认不含 pathops），要单独编 32 个 `.o` 再打 `libpathops.a`。
+3. `SkJpegEncoder_none.o` / `SkWebpEncoder_none.o`：arm32 没有 libjpeg-turbo/libwebp 编码器，用 skia 自带的 none 桩补 `SkJpegEncoder::Encode(GrDirectContext*, SkImage*, …)`。
+4. skiko 的 `jvmMain/cpp/common` 还有子目录没被第一版脚本扫到（`shaper/ svg/ skottie/ paragraph/ impl/ sksg/ icu/ node/` 共 34 个 .cc/.cpp）→ 补编；`node/RenderNode*.jvm.cpp` 是 `.cpp` 后缀，得单独加进去。
+5. 两个 shim：
+   - `skiko_arm32_shim.c`：ICU 符号按 skiko 的重命名规则要 `_skiko` 后缀（`ubrk_open_skiko` 等 15 个），设备上的 ICU 是 `_72`，写转发函数补上；再补 `__libc_single_threaded`（glibc 2.32+）。
+   - `time64_shim.c`：gcc-14 libstdc++ 引的 `__clock_gettime64` / `__fstat64_time64` / `__ioctl_time64` / `__isoc23_strtoul`。
+6. 链接：`-Wl,--unresolved-symbols=ignore-all`；剩下的 553 个未定义符号全是运行期由设备/系统库提供的（FT_/png_/Fc/hb_/u_/X11 等），和官方 arm64 so 一样（官方 440 个）。
+
+**结果**：`tools/skiko_arm32/libskiko-linux-arm32.so`（9.1MB）
+- 导出 **1003 个 `Java_org_jetbrains_*` JNI 符号**（官方 arm64 是 1011；差的 8 个是 jvmTest 的 TestHelpers，正式不用）。
+- 引用的 GLIBC 版本最高 **2.17**（CVI 的 2.23 满足）。
+- NEEDED 只有 libm/libgcc_s/libc/ld-linux-armhf（和官方一样）。
+- 打包成 `skiko-awt-runtime-linux-arm32-0.150.1.jar`（4.2MB）备用。
+
+### 还差什么（CVI 上线前的最后两步）
+
+1. **arm32 的 class 降到 JVM 17**：core/ui/desktop 现在 jvmTarget=JVM_25，arm32 的 JRE17 跑不了。
+2. **arm32 包组装**：jvmhost（arm32 已有 `launcher_arm32` 410KB）+ JRE17 arm32（`_work/noof/jre17arm`，libjvm 需打 GLIBC_2.27→2.4 的 log2f 补丁）+ `libskiko-linux-arm32.so`（本次产物）+ 原版 Mindustry/RWX 的 jar 全修成 arm32（`libgles_jni.so` 等原生库也要 arm32）。
+3. **CV1826 真机验证**：fbdev 显示 / `/dev/input` 触摸 / JRE17 在 glibc 2.23 上的运行，都还没验收（手里没有 CVI 机器）。
