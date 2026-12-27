@@ -23,6 +23,7 @@
 - **完整多点触控**：整组触点快照（`tools/penprobe/PenTouch.kt`，等价 Android `processTouchSnapshot`），index 0 永远是第一个按下的手指；双指选择框以第一指为锚点，不会被第二指顶掉。
 - **内置文件管理器**（`tools/penprobe/PenFilePicker.kt`）：原版桌面用 JFileChooser、安卓用 SAF，笔上两者都没有，`PlatformBridge.filePickerHost` 是 null，导致「模组 → 导入」点了没反应。这里用 Skia 自绘了一个文件浏览器（目录列表 / 上下滑 / 按扩展名过滤 / 可选当前目录），接在 `PlatformFilePickerHost` 上，也用于设置里的「外部存储目录」选择。
 - **外部存储目录可用**：安卓上靠 SAF（`SafPlatformAccess` / `AndroidSafAccess`），笔上没有；`PenSafAccess` 用普通 `java.io` 实现同一套接口，设置里选完目录能真正读写（`[saflink]` 路径映射回登记的目录）。
+- **系统输入法**：笔上没有软键盘，Arc/RWX 的 TextField 点上去原本打不出字；现在对话框文本框出现时写 `/tmp/pen_ime_req`，宿主用 `of_game_request_ime()` 调起 OpenFalcon 统一输入法，结果写回 `/tmp/pen_ime_res` 后回填。
 - **原版声音**：桌面版走 OpenAL，笔上没有；这里自写了 Java Sound `SourceDataLine` 混音器 + jorbis 解 OGG（`PenAudio.kt` / `PenMusic.kt`），音效与音乐都走它。
 - **Android GLES shim**（`gles_backend/shim/java/android/`）：`android.opengl.GLES20/GLES11Ext/Matrix/GLUtils` 与 `android.graphics.Bitmap` 的最小实现，JNI 打到真 Mali 驱动，`GLES20.nativeInit()` 自建 ES3 surfaceless 上下文。
 
@@ -92,6 +93,16 @@ python3 tools/build_skia_amr.py
 - 本地日志 `/userdisk/shared/logs/<appid>_<日期>.log` 记录设备型号、appid、时间、事件。
 - 传输用自签 HTTPS + 证书校验 + 令牌 + IP 白名单，防中间人。
 - 声音：笔上没有 OpenAL，音频用自写的 Java Sound 后端（`tools/penprobe/PenAudio.kt` / `PenMusic.kt`：`SourceDataLine` 输出 + jorbis 解 OGG，44.1k 立体声混音；音乐流式解码不整首进内存）。
+
+## 0.0.5 条形屏适配（X7P / X7P长续航 936×280、X7 960×266、P5 936×234/可见 200）
+
+用户反馈「开始游戏在上面点不到」「看了 15 分钟动画」后针对矮屏（280px）做的修正：
+
+- **启动器/探针不再在启动时自动查 GitHub 新版本**：原来每次进主菜单都会去 `api.github.com` 拉 releases（10s 超时），并把「发现新版本」对话框弹在被裁切的屏上。现在由 `AppOptions.autoUpdateCheck=false` 关闭自动检查（手动「检查更新」仍可用）。
+- **对话框矮屏紧凑排版**：`AppDialog` 在 `maxHeight < 340dp` 时改用 12px 内边距 / 8px 间距 / 22sp 标题，按钮行始终留在屏内（原先 20px 内边距 + 28sp 标题会把正文和按钮挤出 280px 的可视区）。
+- **主菜单短屏排版**：标题 88→52dp、标题字号 64→38sp、磁贴 124→104dp、底栏 64→40dp，使「关于/退出」也落在屏内（原先在屏外，点不到）。
+- **战斗室「开始游戏」**：原版是个只有三角图标、没有文字的 FAB，条形屏上极难发现。改成带文字的 ExtendedFAB（文本用原版 `I18n.battleroom.start` = 开始游戏），位置右下角不变。
+- **P5（936×234 画布、可见 200）再压一档**：主菜单在 `maxHeight < 250dp` 时用 dense 版（标题 24sp、磁贴 84dp、底栏 32dp）并留 36dp 底部安全区——SDK 没暴露 `display.visible_height`，只能按高度兜底。
 
 ## 运行
 

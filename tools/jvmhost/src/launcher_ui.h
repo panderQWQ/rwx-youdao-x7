@@ -215,7 +215,14 @@ static void lb_ui_home(void)
     int ty = (g_ui_h / 2 - blockH) / 2 - lb_sc(6);   /* 标题块在按钮上方的剩余空间里居中 */
     if (ty < lb_sc(8)) ty = lb_sc(8);
     lb_draw_img((g_ui_w - title->w) / 2, ty, title, 0xFFFFFF);
-    lb_draw_img((g_ui_w - hint->w) / 2, ty + title->h + lb_sc(10), hint, 0x8A93A6);
+    /* 上传结果提示直接占用说明行（屏幕太矮，按钮下方没有位置，画在下面会压住按钮） */
+    if (g_upload_state == 1 || g_upload_state == 2) {
+        const LbImg *m = (g_upload_state == 1) ? &lb_img_hint_uploadok : &lb_img_hint_uploadfail;
+        lb_draw_img((g_ui_w - m->w) / 2, ty + title->h + lb_sc(10), m,
+                    g_upload_state == 2 ? 0xFF8A8A : 0x8A93A6);
+    } else {
+        lb_draw_img((g_ui_w - hint->w) / 2, ty + title->h + lb_sc(10), hint, 0x8A93A6);
+    }
 
     /* 启动按钮：圆角 + 高亮边 */
     int bx, by, bw, bh;
@@ -233,16 +240,69 @@ static void lb_ui_home(void)
     const LbImg *ub = &lb_img_btn_upload;
     lb_draw_img(ux + (uw - ub->w) / 2, uy + (uh - ub->h) / 2, ub, 0xBFC8D8);
 
-    /* 上传状态提示：画在按钮下方，放不下就贴在 footer 上面 */
-    if (g_upload_state != 0 && g_upload_state != 3) {
-        const LbImg *m = (g_upload_state == 1) ? &lb_img_hint_uploadok : &lb_img_hint_uploadfail;
-        int my = uy + uh + lb_sc(8);
-        if (my + m->h > g_ui_h - lb_sc(30)) my = g_ui_h - lb_sc(30) - m->h;
-        lb_draw_img((g_ui_w - m->w) / 2, my, m,
-                    g_upload_state == 2 ? 0xFF8A8A : 0x8A93A6);
-    }
-
     lb_ui_footer(launcher_device_name());
+}
+
+/* ---- 上传日志的问题描述页：点一下屏幕调起系统输入法，输入完回主页 ----
+   desc 由调用方给缓冲区；返回 1=拿到了描述（可能为空串），0=返回键退出 */
+static int g_updesc_state = 0;   /* 0=还没输入 1=已输入 2=已提交（画「上传中」） */
+
+static void lb_ui_uploaddesc(const char *device, const char *desc, int got)
+{
+    if (!g_ui_fb) return;
+    lb_ui_bg();
+    lb_fill_rect(0, 0, g_ui_w, lb_sc(3), 0x3EA6FF);
+    const LbImg *title = &lb_img_title_upload;
+    const LbImg *hint = got ? (desc && desc[0] ? &lb_img_hint_uploaded : &lb_img_hint_uploadskip)
+                            : &lb_img_hint_uploadwait;
+    int ty = lb_vh(36);
+    lb_draw_img((g_ui_w - title->w) / 2, ty, title, 0xFFFFFF);
+    int hy = ty + title->h + 12;
+    lb_draw_img((g_ui_w - hint->w) / 2, hy, hint, 0x8A93A6);
+
+    /* 已输入的描述：贴底显示（超长截断），空则只显示上面那行提示 */
+    int by = g_ui_h - 40;
+    lb_fill_round(lb_sc(60), by, g_ui_w - lb_sc(120), 32, 8, 0x1B3A5C);
+    if (desc && desc[0]) {
+        char cut[64]; snprintf(cut, sizeof(cut), "%s", desc);
+        lb_draw_ascii((g_ui_w - lb_ascii_width(cut, 2)) / 2, by + 8, cut, 2, 0xFFFFFF);
+    }
+    (void)device;
+}
+
+/* 进入就要填描述：自动调起系统输入法，结果回来后等用户点一下确认上传；
+   没结果时点屏幕可再次调起。返回 1=确认上传（desc 可空），0=取消回主页。 */
+static int lb_ui_upload_ask(char *desc, size_t cap)
+{
+    desc[0] = 0;
+    int got = 0;      /* 收到过输入法结果 */
+    int asked = 0;    /* 已调起过输入法 */
+    for (;;) {
+        if (lb_ui_begin()) {
+            lb_ui_uploaddesc(launcher_device_name(), desc, got);
+            lb_ui_present();
+            if (!asked) {
+                asked = 1;
+                of_game_request_ime("pen_upload", desc, "说说遇到的问题（可留空）", 62);
+            }
+        }
+        OfGameEvent ev;
+        while (of_game_poll_event(&ev)) {
+            if (ev.type == OF_GAME_EVENT_NAVIGATE_BACK || ev.type == OF_GAME_EVENT_SHUTDOWN) {
+                of_game_close_ime("pen_upload");
+                return 0;
+            }
+            if (ev.type == OF_GAME_EVENT_IME_RESULT) {
+                /* 取消（confirmed=false）也算拿到结果：正文留空，之后点屏幕直接上传 */
+                if (ev.imeConfirmed) snprintf(desc, cap, "%s", ev.imeText);
+                got = 1;
+            } else if (ev.type == OF_GAME_EVENT_TOUCH && ev.touchPhase == OF_GAME_TOUCH_DOWN) {
+                if (got) return 1;   /* 有内容了，这一下算确认 */
+                of_game_request_ime("pen_upload", desc, "说说遇到的问题（可留空）", 62);
+            }
+        }
+        usleep(30000);
+    }
 }
 
 /* 画主页并等待点击。返回 1=点了启动，0=返回键退出 */
@@ -265,12 +325,14 @@ static int lb_ui_wait_start(void)
                 int ux, uy, uw, uh;
                 lb_ui_btn_upload_rect(&ux, &uy, &uw, &uh);
                 if (ev.x >= ux && ev.x < ux + uw && ev.y >= uy && ev.y < uy + uh) {
-                    /* 点了上传：同步执行一次，期间画“上传中”页 */
+                    /* 点了上传：先让用户填一句问题描述（可留空），再上传（带环境信息） */
+                    static char desc[256]; desc[0] = 0;
+                    if (!lb_ui_upload_ask(desc, sizeof(desc))) continue;
                     g_upload_state = 3;
                     if (!lb_ui_begin()) break;
                     lb_ui_home();
                     lb_ui_present();
-                    int rc = lb_manual_upload_log();
+                    int rc = lb_manual_upload_log(desc);
                     g_upload_state = (rc == 0) ? 1 : 2;
                 }
             }
@@ -299,6 +361,7 @@ static void lb_ui_screen(const char *device, int stage, long long cur, long long
     else if (stage == 3) { title = &lb_img_title_start; hint = &lb_img_hint_start; }
     else if (stage == 5) { title = &lb_img_title_verify; hint = &lb_img_hint_verify; }
     else if (stage == 4) { title = &lb_img_title_fail; hint = &lb_img_hint_retry; titlecolor = 0xFF6B6B; }
+    else if (stage == 7) { title = &lb_img_title_needjava; hint = &lb_img_hint_needjava; titlecolor = 0xFFB454; }
     else if (stage == 6) { title = &lb_img_title_crash; hint = &lb_img_hint_crash; titlecolor = 0xFF6B6B; }
 
     /* 标题：垂直居中偏上 */
@@ -364,6 +427,7 @@ static int lb_ui_begin(void)
     g_ui_fb = of_game_backbuffer_argb32();
     g_ui_w = of_game_render_width();
     g_ui_h = of_game_render_height();
+    g_screenW = g_ui_w; g_screenH = g_ui_h;   /* 供上传日志里的「屏幕」字段 */
     return g_ui_fb != 0;
 }
 
@@ -403,6 +467,22 @@ static int lb_ui_wait_retry(int stage)
 {
     for (;;) {
         lb_ui_draw(stage, 0, 0);
+        OfGameEvent ev;
+        while (of_game_poll_event(&ev)) {
+            if (ev.type == OF_GAME_EVENT_NAVIGATE_BACK || ev.type == OF_GAME_EVENT_SHUTDOWN) return 0;
+            if (ev.type == OF_GAME_EVENT_TOUCH &&
+                (ev.touchPhase == OF_GAME_TOUCH_DOWN || ev.touchPhase == OF_GAME_TOUCH_UP)) return 1;
+        }
+        usleep(40000);
+    }
+}
+
+/* 缺少 Java 运行环境提示页：告诉用户去打开「Java 运行环境」应用安装。
+   点击屏幕重试（重新检测），返回键退出。 */
+static int lb_ui_wait_need_java(void)
+{
+    for (;;) {
+        lb_ui_draw(7, 0, 0);
         OfGameEvent ev;
         while (of_game_poll_event(&ev)) {
             if (ev.type == OF_GAME_EVENT_NAVIGATE_BACK || ev.type == OF_GAME_EVENT_SHUTDOWN) return 0;

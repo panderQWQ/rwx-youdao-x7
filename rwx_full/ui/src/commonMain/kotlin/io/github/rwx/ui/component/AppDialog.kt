@@ -82,18 +82,28 @@ fun AppDialog(state: DialogUiState, enableAnimations: Boolean = true, onAction: 
                 enter = if (enableAnimations) scaleIn() + fadeIn() else EnterTransition.None,
                 exit = ExitTransition.None,
             ) {
+            // 条形屏只有 280px 高：常规内边距 + 28sp 标题会把按钮挤出可见区。
+            // 矮屏用紧凑排版（12px 内边距 / 8px 间距 / 22sp 标题），按钮永远留在最后一屏。
+            val compact = maxHeight < 340.dp
             Surface(
                 modifier = Modifier.widthIn(max = 720.dp).fillMaxWidth().heightIn(max = maxHeight),
                 shape = RoundedCornerShape(Corners.lg),
                 color = palette.surfaceBase,
                 tonalElevation = Layout.dialogElevation,
             ) {
-                Column(Modifier.fillMaxWidth().padding(Layout.dialogContentPadding), verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
-                    Text(state.title, style = MaterialTheme.typography.headlineSmall, color = palette.primary)
+                Column(
+                    Modifier.fillMaxWidth().padding(if (compact) Spacing.md else Layout.dialogContentPadding),
+                    verticalArrangement = Arrangement.spacedBy(if (compact) Spacing.sm else Spacing.md)
+                ) {
+                    Text(
+                        state.title,
+                        style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall,
+                        color = palette.primary,
+                    )
                     Column(
                         Modifier.fillMaxWidth().weight(1f, fill = false)
                             .verticalScroll(rememberScrollState()).testTag("dialog-body"),
-                        verticalArrangement = Arrangement.spacedBy(Spacing.md),
+                        verticalArrangement = Arrangement.spacedBy(if (compact) Spacing.sm else Spacing.md),
                     ) {
                         val customContent = state.content
                         if (customContent != null) {

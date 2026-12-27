@@ -71,12 +71,17 @@ private val MAIN_MENU_FOOTER_BUTTON_WIDTH = 220.dp
 private val MAIN_MENU_FOOTER_HEIGHT = 64.dp
 private const val MAIN_MENU_SHORT_LANDSCAPE_HEIGHT_DP = 520f
 private const val MAIN_MENU_HORIZONTAL_SCROLLBAR_CHROME_DP = 28f
+private val MAIN_MENU_SHORT_TILE_HEIGHT = 104.dp
 
 internal data class MainMenuLayoutMetrics(
     val contentWidth: Dp,
     val menuViewportHeight: Dp,
     val isShortLandscape: Boolean,
-)
+    val viewportHeight: Dp = 0.dp,
+) {
+    /** P5 那种被裁掉下沿的屏（234 画布只显示 200）：再压缩一档 */
+    val dense: Boolean get() = isShortLandscape && viewportHeight < 250.dp
+}
 
 @Composable
 private fun MainMenuLauncher(
@@ -93,6 +98,8 @@ private fun MainMenuLauncher(
     val footerItems = items.filter { it.action == MainMenuAction.About || it.action == MainMenuAction.Exit }
     val resumeItem = items.find { it.action == MainMenuAction.Continue }
 
+    // P5 等"裁边"机型：画布 234 但只显示 200（下沿被切）。SDK 没暴露 visible_height，
+    // 只能按高度兜底：矮于 250 的画布预留 34dp 底部安全区，保证底栏按钮不被切掉。
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -105,11 +112,13 @@ private fun MainMenuLauncher(
             ),
     ) {
         Column(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().then(
+                if (metrics.dense) Modifier.padding(bottom = 36.dp) else Modifier
+            ),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            MainMenuHeader(metrics.contentWidth, scheme, metrics.isShortLandscape)
+            MainMenuHeader(metrics.contentWidth, scheme, metrics.isShortLandscape, metrics.dense)
 
             if (metrics.isShortLandscape) {
                 MainMenuHorizontal(
@@ -118,7 +127,8 @@ private fun MainMenuLauncher(
                     width = metrics.contentWidth,
                     height = metrics.menuViewportHeight,
                     enableAnimations = enableAnimations,
-                    onAction = onAction
+                    onAction = onAction,
+                    dense = metrics.dense
                 )
             } else {
                 MainMenuColumns(
@@ -131,7 +141,7 @@ private fun MainMenuLauncher(
                 )
             }
 
-            MainMenuFooter(footerItems, scheme, metrics.contentWidth, onAction)
+            MainMenuFooter(footerItems, scheme, metrics.contentWidth, onAction, compact = metrics.isShortLandscape, dense = metrics.dense)
         }
 
         if (resumeItem != null) {
@@ -153,17 +163,18 @@ internal fun MainMenuHeader(
     contentWidth: Dp,
     scheme: Scheme<Palette<Color>>,
     isShortLandscape: Boolean,
+    dense: Boolean = false,
 ) {
     // Title with gradient
     Box(
         modifier = Modifier
             .width(contentWidth)
-            .height(if (isShortLandscape) 88.dp else Layout.mainMenuTitleHeight)
-            .padding(bottom = Spacing.xs)
+            .height(if (dense) 32.dp else if (isShortLandscape) 52.dp else Layout.mainMenuTitleHeight)
+            .padding(bottom = Spacing.xxs)
     ) {
         GradientText(
             text = "RWX",
-            fontSize = if (isShortLandscape) 64.sp else Fonts.displayTitle,
+            fontSize = if (dense) 24.sp else if (isShortLandscape) 38.sp else Fonts.displayTitle,
             startColor = scheme.palette.secondary,
             endColor = scheme.palette.primary,
             textAlign = TextAlign.Center
@@ -175,8 +186,9 @@ internal fun MainMenuHeader(
         text = "Rusted Warfare Extension",
         modifier = Modifier
             .width(contentWidth)
-            .padding(bottom = if (isShortLandscape) Spacing.sm else Spacing.xl),
-        fontSize = Fonts.bodySmall,
+            .padding(bottom = if (isShortLandscape) Spacing.xxs else Spacing.xl),
+        fontSize = if (dense) Fonts.caption else if (isShortLandscape) Fonts.caption else Fonts.bodySmall,
+        lineHeight = if (dense) 14.sp else if (isShortLandscape) 16.sp else Fonts.bodySmall,
         color = scheme.palette.textSecondary,
         textAlign = TextAlign.Center
     )
@@ -188,16 +200,18 @@ private fun MainMenuFooter(
     scheme: Scheme<Palette<Color>>,
     width: Dp,
     onAction: (MainMenuAction) -> Unit,
+    compact: Boolean = false,
+    dense: Boolean = false,
 ) {
     Box(
         modifier = Modifier
             .width(width)
-            .height(MAIN_MENU_FOOTER_HEIGHT)
-            .padding(top = Spacing.xs),
+            .height(if (dense) 32.dp else if (compact) 40.dp else MAIN_MENU_FOOTER_HEIGHT)
+            .padding(top = if (compact) Spacing.xxs else Spacing.xs),
         contentAlignment = Alignment.Center
     ) {
         Row(
-            modifier = Modifier.height(Layout.menuButtonHeight),
+            modifier = Modifier.height(if (dense) 28.dp else if (compact) Layout.compactMenuButtonHeight + 4.dp else Layout.menuButtonHeight),
             horizontalArrangement = Arrangement.Center
         ) {
             items.forEach { item ->
@@ -206,6 +220,8 @@ private fun MainMenuFooter(
                     icon = item.action.menuIcon,
                     width = minOf(MAIN_MENU_FOOTER_BUTTON_WIDTH, width / items.size.coerceAtLeast(1)),
                     scheme = scheme,
+                    fontSize = if (compact) Fonts.caption else Fonts.bodySmall,
+                    height = if (dense) 28.dp else if (compact) Layout.compactMenuButtonHeight + 4.dp else Layout.menuButtonHeight,
                     onPressed = { onAction(item.action) }
                 )
             }
@@ -221,7 +237,9 @@ private fun MainMenuHorizontal(
     height: Dp,
     enableAnimations: Boolean,
     onAction: (MainMenuAction) -> Unit,
+    dense: Boolean = false,
 ) {
+    val tileHeight = if (dense) 84.dp else MAIN_MENU_SHORT_TILE_HEIGHT
     val scrollState = rememberScrollState()
 
     Box(
@@ -248,7 +266,7 @@ private fun MainMenuHorizontal(
         ) {
             items.forEach { item ->
                 Box(modifier = Modifier.width(Layout.mainMenuTileWidth)) {
-                    MainMenuTileCard(item, scheme, enableAnimations) {
+                    MainMenuTileCard(item, scheme, enableAnimations, height = tileHeight) {
                         onAction(item.action)
                     }
                 }
@@ -347,6 +365,7 @@ private fun MainMenuTileCard(
     item: MainMenuItem,
     scheme: Scheme<Palette<Color>>,
     enableAnimations: Boolean,
+    height: Dp = Layout.mainMenuTileHeight,
     onPressed: () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -360,7 +379,7 @@ private fun MainMenuTileCard(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(Layout.mainMenuTileHeight)
+            .height(height)
             .padding(Spacing.xs)
             .background(background, RoundedCornerShape(Spacing.sm))
             .border(1.dp, border, RoundedCornerShape(Spacing.sm))
@@ -378,7 +397,7 @@ private fun MainMenuTileCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(62.dp),
+                    .height(if (height <= 84.dp) 32.dp else if (height < Layout.mainMenuTileHeight) 44.dp else 62.dp),
                 contentAlignment = Alignment.BottomCenter
             ) {
                 Icon(item.action.menuIcon, Layout.mainMenuTileIconSize, iconColor)
@@ -403,11 +422,11 @@ internal fun mainMenuLayoutMetrics(viewportWidth: Dp, viewportHeight: Dp): MainM
     val availableWidth = (width - MAIN_MENU_HORIZONTAL_MARGIN_DP).coerceAtLeast(1f)
     val contentWidth = availableWidth.coerceAtMost(Layout.mainMenuMaxContentWidth.value).dp
     val menuHeight = if (isShortLandscape) {
-        Layout.mainMenuTileHeight.value + MAIN_MENU_HORIZONTAL_SCROLLBAR_CHROME_DP
+        if (height < 250f) 84f + 12f else MAIN_MENU_SHORT_TILE_HEIGHT.value + 16f
     } else {
         (height - MAIN_MENU_VERTICAL_CHROME_DP).coerceIn(1f, Layout.mainMenuMaxViewportHeight.value)
     }
-    return MainMenuLayoutMetrics(contentWidth, menuHeight.dp, isShortLandscape)
+    return MainMenuLayoutMetrics(contentWidth, menuHeight.dp, isShortLandscape, height.dp)
 }
 
 private fun mainMenuPanelWidth(contentWidth: Dp): Dp {

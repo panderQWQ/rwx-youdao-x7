@@ -63,3 +63,129 @@ game_arm64 --subengine --profile <device_profile.json> --socket <sock> --app <ap
 短期建议：保留 OpenFalcon 依赖（当前），在分支上做**权限探测 + 独立宿主原型**（先从 X7 上 `/dev/input` + `/dev/dri` 起），
 确认可跑通「一个 C 程序起来 -> 打开一个窗口 -> 收到触摸」再往移植里接。
 CVI 机型需要单独 armv7l 目标，不是改个开关的事。
+
+---
+
+## 进展（X7 真机已跑通原型）
+
+`tools/penhost/penhost.c` 已经能在**完全不依赖 OpenFalcon** 的情况下把原版 `game_arm64` 拉起来：
+
+```
+penhost --game <appdir>/of_game/bin/game_arm64 --app-dir <appdir>         --drm /dev/dri/card0 --input /dev/input/event4 --tpdir 270 --tpxoff 113
+```
+
+实测结果（X7，960×266，OpenFalcon 的 miniapp/weston 还在跑的时候）：
+
+| 项 | 做法 | 结果 |
+|---|---|---|
+| 帧缓冲 | 自己 `memfd_create` + mmap，按 `OfGameShmHeader` 填 header（magic `OFSH`、960×266、双 slot），`OPENFALCON_SHM_FD` 传下去 | `game_arm64` 原样启动，`of_game_init()` 直接成功 |
+| IPC | `socketpair(AF_UNIX, SOCK_SEQPACKET)`，子端在 exec 前清 `FD_CLOEXEC` | 帧事件（type 1）、退出（type 2）都能收到 |
+| 音频 | memfd + `OfGameAudioRing` 头（magic `OFAU`/48k/2ch/8192 帧） | 游戏侧不报错（静音） |
+| 显示 | `drmSetMaster` + `CREATE_DUMB` + `AddFB` + `SetCrtc`，480×960 dumb buffer；把 960×266 转置写进 x=113 起的窗口 | 真机屏幕能看到「游戏启动器」页面；转置方向对了（验证图见下） |
+| 显示（无 DRM 机型） | `--fb /dev/fb0`：读 sysfs virtual_size/bits_per_pixel/stride，mmap 后同样转置写 32/16bpp | 代码已写（`PENHOST_HAVE_DRM` 未定义时编 fbdev-only 版），尚未在 CVI 实机验证 |
+| 触摸 | 读 `/dev/input/event4`（hyn_ts）`ABS_MT_POSITION_X/Y` + `TRACKING_ID` + `BTN_TOUCH`，`SYN_REPORT` 后才发 DOWN（坐标要等到 SYN 才齐） | 真机点「启动游戏」→ 能进 JVM，帧率 33–44 fps |
+| 语言 | 自己 `setenv LANG/LC_ALL=zh_CN.utf8` | 界面中文（之前是英文） |
+| GPU 库路径 | 子进程 `LD_LIBRARY_PATH` 补 `<openfalcon>/current/gpu-runtime/mali/lib` | skiko 的 libGL.so.1 / libmali 能找到 |
+
+**已知限制（原型阶段）**
+- `drmSetMaster` 在 OpenFalcon 的 miniapp 还活着时会 `Device or resource busy`——这条路径本来就是给「没有 OpenFalcon」的机器用的；有 Falcon 时走原路。
+- 帧传输是 CPU 逐像素转置（960×266 ≈ 25 万像素/帧，40fps 下可接受），没上 GPU/双缓冲 page flip。
+- 还没有触摸在「有 OpenFalcon 的这张机器上」的完整验证：`/dev/input/event4` 被 miniapp 读着，evdev 事件能收到；合起来跑过一趟「自造显示 + evdev 点击 → 进主菜单」。
+- 只有 aarch64。CV1826/CVI（armv7l, glibc 2.23）还需要：
+
+### CVI / CV1826（armv7l, glibc 2.23）还缺什么
+
+0. **armv7 交叉 sysroot 还不完整**：本机 `_work/noof/armv7tk` 里的 armhf 工具链只解了 gcc/binutils/libc，`linux-libc-dev` 的 `asm/` 头是悬空符号链接（指向不存在的 `usr/lib/linux/uapi/arm/asm`），`/usr/include/linux` 也没有——直接在 sysroot 里 `arm-linux-gnueabihf-gcc penhost.c` 会在 `<asm/errno.h>` 上失败。需要补一份完整的 armhf sysroot（linux-libc-dev-armhf-cross + 正确 uapi 路径，或从 X5/CV1826 真机 `/usr/include` 抄）。
+1. **libjvm.so**：当前 `/userdisk/shared/jre-pen` 是 aarch64 的 JDK25；CV1826 需要 armv7l + glibc 2.23 的 JRE（OpenJDK 没有官方 building 之外的 32 位 glibc2.23 包，需要自己找 Zero/Client VM 或换轻量 JVM）。
+2. **libskiko**：Skiko 没有 linux-arm32 产物（maven 只有 linux-arm64）；要么自编 skiko for arm32，要么在 arm32 上只用 Composer 的 raster 路径（native skiko 必须有 .so）。
+3. **game_arm64 要重编成 game_arm32**：`tools/penhost` + jvmhost 是 C，交叉编译 armv7 即可；但 jni.h 和 JVM 调用必须按 armv7 ABI。
+4. **显示**：CV1826 是 FBDEV（/dev/fb0），不是 DRM/KMS → penhost 已加 `--fb /dev/fb0` 输出路径（读 sysfs、mmap、转置写 32/16bpp），但**还没在 CV1826 实机验证**。
+5. **输入**：FBDEV 机型走 tslib（`TSLIB_TSDEVICE`），要读 `/dev/input/event*` 还是直接 tslib 需要确认。
+
+
+---
+
+## 进展（2026-12-24 续，CVI/armv7 四项到底缺什么）
+
+### 1. armv7 交叉 sysroot —— 已解决
+
+`_work/noof/x5sys`：Ubuntu 16.04 的 glibc 2.23 armhf 包 + 现成 armhf 工具链（gcc-14），可以编出只要求 `GLIBC_2.4` 的 armv7 可执行文件。
+来源（都可公开下载，不需要真机）：
+
+```
+# glibc 2.23 armhf（X5 / CV1826 同版本）
+curl -O http://ports.ubuntu.com/ubuntu-ports/pool/main/g/glibc/libc6_2.23-0ubuntu11.3_armhf.deb
+curl -O http://ports.ubuntu.com/ubuntu-ports/pool/main/g/glibc/libc6-dev_2.23-0ubuntu11.3_armhf.deb
+# linux 头用 armhf 的 linux-libc-dev（或把本机 /usr/include 的 linux/asm 拷过去）
+apt-get download linux-libc-dev:armhf
+# 工具链：gcc-14-arm-linux-gnueabihf（deb 解包即可，不需要装）
+```
+
+编法（`-nostdinc` + 显式 isystem，绕开 gcc 自带的 glibc 2.41 头）：
+
+```
+arm-linux-gnueabihf-gcc-14 --sysroot=$X5SYS \
+  -nostdinc -isystem <gcc-include> \
+  -isystem $X5SYS/usr/include/arm-linux-gnueabihf -isystem $X5SYS/usr/include \
+  -L$X5SYS/lib/arm-linux-gnueabihf -L$X5SYS/usr/lib/arm-linux-gnueabihf \
+  -O2 -o penhost penhost.c
+```
+
+验证：`readelf -V ph_x5` 只有 `GLIBC_2.4`；在 X7 上用 2.23 的 ld-linux 跑起来（打印 usage）正常。
+
+### 2. armv7 的 libjvm.so —— 试了三个 Zulu，结论如下
+
+下载来源 `https://cdn.azul.com/zulu-embedded/bin/zulu*-ca-jre*-linux_aarch32hf.tar.gz`（免费，无需登录）：
+
+| JRE | glibc 需求 | X7(arm32) 实跑 | 备注 |
+|---|---|---|---|
+| Zulu 8.0.402 aarch32hf | GLIBC_2.4 | ✅ 能跑 `java -version`、能跑 `Hello` 类（`hello from arm32 jre: 1.8.0_402 arch=arm`） | 但要 Java 8 的 class（我们的 Kotlin 是 25） |
+| Zulu 11.0.20.1 aarch32hf | GLIBC_2.15 | ❌ 启动就 SIGBUS | 崩在 `libjvm.so ClassFileParser::parse_constant_pool_entries` 的 `ldm r3,{r1,r2}`，r3 是奇数地址 —— **X7 内核不允许 arm32 未对齐 LDM**（用汇编 `ldm` 实测：bus error；`/proc/cpu/alignment` 不存在，`prctl(PR_SET_UNALIGN)` 返回 EINVAL） |
+| Zulu 17.0.17 aarch32hf | 多要 `log2f@GLIBC_2.27` | ❌ 加载失败 | 只有这一个 2.27 符号；自写 `log2f`（version script 标 `GLIBC_2.27`）打包后仍报 `libm.so.6: version GLIBC_2.27 not found`（版本表校验看的是 libm.so.6 本身，LD_PRELOAD 无效） |
+
+另：JRE17 老版（17.0.2）也要求同一个 log2f@2.27。**JRE11 那个 SIGBUS 值得在 CV1826 真机上复测** —— 若那边内核开了 unaligned 修复就没问题，X7 上是没开。
+JRE11 的 `-Xint` 也照崩（是 C++ 解析类文件时崩的，不是 JIT）。
+
+### 3. game_arm64 → game_arm32 —— 已能编出来
+
+- `jvmhost_launcher.c` + `launcher_*.h` 用上面的 sysroot 直接编，得到 `launcher_arm32`（ELF32 ARM，NEEDED libm/libpthread/libdl/libc，GLIBC ≤ 2.17）。
+- `penhost.c` 里把 `atoi` 换成自写解析、`fscanf` 换手写读文件（避免 glibc 2.38 的 `__isoc23_*`），`memfd_create` 换 `syscall(__NR_memfd_create)`（glibc 2.23 没有这个函数）。
+- 还没做：把 `jni.h` 换成 32 位 JNI 调用约定检查、arm32 的 `libgles_jni.so`；现在能编出来但没在真机上跑过（原因见第 2 条）。
+
+### 4. skiko linux-arm32 —— 没有官方产物，是最大的坎
+
+- Maven 上 `skiko-awt-runtime-linux-*` 只有 `x64`、`arm64` 两个；`skiko` 的 `Arch` 枚举也只有 `X64 / Arm64 / Unknown`（看源码 `skiko/src/commonMain/kotlin/org/jetbrains/skiko/OsArch.kt`）。上游没有 linux-arm32 构建任务。
+- 老版 skiko-awt 是 Java 8 字节码（class 52，✅ 配 JRE8 能加载），但**native .so 依旧没有 arm32**。
+- 所以 arm32 只有两条路：
+  1. 自己编 skiko for arm32（要 arm32 的 Skia C++ 交叉编译，工作量大）；
+  2. **不走 skiko**：core 里 70 处 `org.jetbrains.skia` 引用集中在 `io/github/rwx/render/Skia*.kt`（rendering 层），可以把它们换成纯软件渲染（pen-libs 的 `pen2d` 是现成的软件 2D，且已验证能交叉编译成 armv7）。这是"最小可行"的方向，但要写一个 `GraphicsEngine` 实现（接口 153 行），并去掉 Compose 界面（Compose 依赖 skiko）。
+
+
+### 补充（同日下午，两个阻塞已破）
+
+**A. arm32 libjvm 的 GLIBC_2.27 依赖可以打掉（已验证）**
+
+Zulu 17 aarch32hf 的 `libjvm.so` 只多要一个 `log2f@GLIBC_2.27`；glibc 2.23 的 libm 里 `log2f` 就是 GLIBC_2.4 版（同功能）。改 ELF 的两个地方就能在 2.23 上加载：
+
+1. `.gnu.version` 里 log2f 的 dynsym 版本索引 `12 (GLIBC_2.27)` → `5 (GLIBC_2.4)`（2 字节）
+2. `.gnu.version_r` 里那条 GLIBC_2.27 的 vernaux `vna_hash` / `vna_name` 改成 GLIBC_2.4 那条的值（8 字节）
+
+实测（X7, arm32 + glibc 2.23 的 ld-linux）：
+
+```
+openjdk version "17.0.17" 2025-10-21 LTS
+OpenJDK Runtime Environment Zulu17.62+17-CA (build 17.0.17+10-LTS)
+OpenJDK Server VM Zulu17.62+17-CA (build 17.0.17+10-LTS, mixed mode)
+hello from arm32 jre: 17.0.17 arch=arm     ← 跑 -cp Hello，Java 17 的 class 也行
+```
+
+**B. 换掉 skiko 的可行性：pen2d 能编成 armv7**
+
+`_work/pentools/libs/pen2d`（pen-libs 0.1.0）用同一套 glibc 2.23 sysroot 编出来：
+`libpen2d_armv7.so` 70 KB，`GLIBC_2.4` 上限（NEON 分支有 `#if defined(__aarch64__)` 保护，armv7 走纯 C 路径）。
+所以 arm32 路线的渲染侧可以走：**GraphicsEngine 换成 pen2d 软件 2D**（不依赖 skiko），UI 去掉 Compose。
+
+**C. 剩余真正的坑**
+
+- **JRE17 的 `java` 是 arm32、但 class 是 JVM_25 的**：core/ui/desktop 现在 `jvmTarget JVM_25`，要降到 JVM_17（`javac --release 17` 能过，core/ui 里没用到 Java 18+ API，唯一一处 `reversed()` 是 Kotlin 的）。
+- **X7 的 arm32 未对齐 LDM 崩（JRE11）**：CV1826 是自己的内核，是否允许未对齐访问未知，要在真机上试；JRE17 走的是同一条路（Server VM），在 X7 是能跑的（说明 JRE17 的 libjvm 没有那种未对齐 ldm 代码路径）。

@@ -7,7 +7,7 @@ import os, json, hashlib, zipfile, shutil
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APPID = "8001891010070006"
 APP_NAME = "铁锈战争"
-VERSION = "0.0.0"
+VERSION = "0.0.13"
 STAGE = os.path.join(ROOT, "build", "skia_amr")
 OUT = os.path.join(ROOT, "dist", "rwx_launcher_v%s.amr" % VERSION)
 
@@ -82,10 +82,12 @@ def main():
     for base, f in chosen.items():
         shutil.copy2(f, os.path.join(libs, base))
 
-    # jre + assets：把 JRE 直接打进包里（of_game/share/jre），设备无需联网下载。
-    # 启动器优先用包内 jre；没有时才回落到 /userdisk/shared/jre-pen 的共享 JVM。
-    shutil.copytree(os.path.join(ROOT, "tools", "jdk", "jre-pen"),
-                    os.path.join(share, "jre"))
+    # JRE 不再打进包里：两个游戏共用 /userdisk/shared/jre-pen，首次启动按
+    # /userdisk/shared/launcher.conf 的 JVM_URL 下载一次（38MB），之后两个游戏都直接复用。
+    # 需要内嵌（离线包）时设环境变量 BUNDLE_JRE=1。
+    if os.environ.get("BUNDLE_JRE") == "1":
+        shutil.copytree(os.path.join(ROOT, "tools", "jdk", "jre-pen"),
+                        os.path.join(share, "jre"))
     shutil.copytree(os.path.join(ROOT, "cache", "rwx_full", "assets"), os.path.join(share, "assets"))
 
     # fontconfig + skiko 桩库（笔上没有 X11/GL/EGL）
