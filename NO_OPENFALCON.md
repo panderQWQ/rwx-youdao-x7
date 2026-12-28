@@ -255,3 +255,28 @@ hello from arm32 jre: 17.0.17 arch=arm     ← 跑 -cp Hello，Java 17 的 class
 1. **arm32 的 class 降到 JVM 17**：core/ui/desktop 现在 jvmTarget=JVM_25，arm32 的 JRE17 跑不了。
 2. **arm32 包组装**：jvmhost（arm32 已有 `launcher_arm32` 410KB）+ JRE17 arm32（`_work/noof/jre17arm`，libjvm 需打 GLIBC_2.27→2.4 的 log2f 补丁）+ `libskiko-linux-arm32.so`（本次产物）+ 原版 Mindustry/RWX 的 jar 全修成 arm32（`libgles_jni.so` 等原生库也要 arm32）。
 3. **CV1826 真机验证**：fbdev 显示 / `/dev/input` 触摸 / JRE17 在 glibc 2.23 上的运行，都还没验收（手里没有 CVI 机器）。
+
+---
+
+## 进展（2026-12-28 上午）：arm32 的 class 已降到 JVM17
+
+- 复制 `rwx-port/cache/rwx_full` → `rwx_full_17`，把 `JVM_25` → `JVM_17`、`options.release = 25` → `17`（core/ui/desktop/mod-api/mod-tools/android）；`builtin-mods/area-control` 原来没写 jvmTarget，补了 `compilerOptions { jvmTarget.set(JVM_17) }`（不补会报 compileJava 17 与 compileKotlin 25 不一致）。
+- 离线 gradle（`gradle-9.8.0`）按模块编：`:core:compileKotlin` → `:ui:compileKotlinJvm`（注意 ui 是多平台工程，任务名是 compileKotlinJvm）→ `:desktop:compileKotlin`，再 `:core:jar :mod-api:jar :ui:jvmJar :builtin-mods:area-control:jar`。
+- 产物（class major 全部 61 = Java 17）：
+  - core 1198 个 class、ui 173、desktop 244、mod-api 304、area-control 15
+  - `core-1.2.0.jar` / `ui-jvm-1.2.0.jar` / `mod-api-1.2.0.jar` / `area-control.jar` 已按 17 重打
+- 编译脚本：`tools/penhost/arm32/make_jvm17.sh`（含改目标 + 编译）。**内存必须限死**：`--no-daemon --max-workers=1 -Dorg.gradle.jvmargs="-Xmx900m -XX:MaxMetaspaceSize=256m" -Dkotlin.compiler.execution.strategy=in-process`。不限的话 8G 的机器会被 JVM 吃掉，两次整机重启（07:17、07:29 左右），别再放开。
+- arm32 launcher 也重新编了一份（用合并后 main 的 launcher 源，0.0.13 的界面）：`tools/penhost/launcher_arm32`，130KB，GLIBC_2.4/2.17。
+
+### 还差（arm32 包组装 + 依赖库版本）
+
+skia/skiko 的 arm32 是在树莓派上用 **系统库** 编的（`skia_use_system_freetype2/icu/harfbuzz/libpng` 都 = true），它们引用的符号版本比 Xenial（glibc 2.23）那批老库新：
+
+| 库 | skia 期望 | Xenial 有 | 差 |
+|---|---|---|---|
+| ICU | 72 后缀（`ubrk_open_72` 等 36 个） | 55 | 要 shim 或自编 ICU |
+| HarfBuzz | 6.0.0（44 个符号） | 1.0.1 | 缺 `hb_face_count`、`hb_font_funcs_set_nominal_glyph(s)_func`、`hb_font_funcs_set_glyph_h_advances_func`、`hb_font_set_variations` 5 个 |
+| FreeType | 2.12（49 个） | 2.6.1 | 缺 12 个 COLR/变量字体 API（`FT_Get_Color_Glyph_*`、`FT_Palette_*`、`FT_Get_Transform` 等，可返回失败让 skia 走 fallback） |
+| libpng | 1.6（`png_set_longjmp_fn`/`png_set_option`） | 1.2 | 缺 2 个（longjmp 那个不好 shim） |
+
+所以下一步是：要么给这批老库写转发 shim，要么用 armv7 + glibc2.23 工具链自编这套库（freetype/harfbuzz/ICU/png）。Xenial 的 armhf 包（ICU55/HB1.0.1/FT2.6.1/png1.2/zlib）已经下到 `_work/noof/x5dev/arm32rt/`。
