@@ -81,12 +81,16 @@ static int start_jvm(const char *javaHome, const char *classPath) {
     snprintf(optCp, sizeof(optCp), "-Djava.class.path=%s", classPath);
 
     static char optUserHome[700], optAssets[700], optSkiko[700], optGlesLib[700];
+    static char optSkikoLib[800], optSkikoData[800];
     snprintf(optUserHome, sizeof(optUserHome), "-Duser.home=/userdisk/rwxhome");
     snprintf(optAssets, sizeof(optAssets), "-Drwx.assetsDir=%s/of_game/share/assets", g_appDir);
     snprintf(optSkiko, sizeof(optSkiko), "-Djava.io.tmpdir=/tmp/rwxtmp");
     snprintf(optGlesLib, sizeof(optGlesLib), "-Drwx.libdir=%s/of_game/share/lib", g_appDir);
+    /* arm32 (CVI/CV1826)：libskiko-linux-arm32.so 放在 share/lib，直接指定目录让 skiko 从这加载 */
+    snprintf(optSkikoLib, sizeof(optSkikoLib), "-Dskiko.library.path=%s/of_game/share/lib", g_appDir);
+    snprintf(optSkikoData, sizeof(optSkikoData), "-Dskiko.data.path=/tmp/rwxtmp/skiko");
 
-    JavaVMOption options[10];
+    JavaVMOption options[12];
     options[0].optionString = optHome;
     options[1].optionString = optCp;
     options[2].optionString = optHeadless;
@@ -97,11 +101,13 @@ static int start_jvm(const char *javaHome, const char *classPath) {
     options[7].optionString = optAssets;
     options[8].optionString = optSkiko;
     options[9].optionString = optGlesLib;
+    options[10].optionString = optSkikoLib;
+    options[11].optionString = optSkikoData;
 
     JavaVMInitArgs args;
     memset(&args, 0, sizeof(args));
     args.version = JNI_VERSION_1_6;
-    args.nOptions = 10;
+    args.nOptions = 12;
     args.options = options;
     args.ignoreUnrecognized = JNI_TRUE;
 

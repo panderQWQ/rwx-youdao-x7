@@ -19,3 +19,6 @@ int __clock_gettime64(clockid_t c, void *ts) { return clock_gettime(c, (struct t
 /* gcc-14 libstdc++ 的 basic_file.o 用这俩；2.23 只有 32 位版本 + fstat64/ioctl */
 int __fstat64_time64(int fd, void *out) { return fstat64(fd, (struct stat64 *)out); }
 int __ioctl_time64(int fd, unsigned long req, void *arg) { return ioctl(fd, req, arg); }
+
+/* gcc-14 libstdc++ thread.o 用 __nanosleep64（glibc 2.34+），2.23 只有 nanosleep */
+int __nanosleep64(const void *req, void *rem) { return nanosleep((const struct timespec *)req, (struct timespec *)rem); }

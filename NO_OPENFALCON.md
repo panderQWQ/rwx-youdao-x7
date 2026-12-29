@@ -280,3 +280,65 @@ skia/skiko 的 arm32 是在树莓派上用 **系统库** 编的（`skia_use_syst
 | libpng | 1.6（`png_set_longjmp_fn`/`png_set_option`） | 1.2 | 缺 2 个（longjmp 那个不好 shim） |
 
 所以下一步是：要么给这批老库写转发 shim，要么用 armv7 + glibc2.23 工具链自编这套库（freetype/harfbuzz/ICU/png）。Xenial 的 armhf 包（ICU55/HB1.0.1/FT2.6.1/png1.2/zlib）已经下到 `_work/noof/x5dev/arm32rt/`。
+
+---
+
+## 进展（2026-12-28 深夜）：arm32 依赖库全部自编完，真机 X7 跑通 skiko；打出了第一个 arm32 包
+
+### 1. skia 依赖的「新符号」改成自编老库（不是打 shim）
+
+| 库 | 做法 |
+|---|---|
+| HarfBuzz 6.0.0 | 用 `harfbuzz.cc` 合并源单编译成 `harfbuzz.o`（421 个导出符号），armv7 |
+| FreeType 2.12.1 | meson 交叉（`armv7_cross.ini`，`-Ddefault_library=static`）→ `libfreetype.a`，264 个 FT_ 符号 |
+| libpng 1.6.39 | 直接编 15 个 .c → `libpng16.a`（带 `pnglibconf.h.prebuilt`） |
+| zlib 1.2.13 | Xenial 的 libz.a 不是 -fPIC（链接 shared 失败），改自编 15 个 .c → `libz.a`（`-fPIC`，gz*.c 要 `-DZ_HAVE_UNISTD_H`） |
+| ICU | 不编 ICU。Xenial 的 ICU 55 只差 1 个符号，用 objcopy 把 `skia_mod_arm32/libskunicode_icu.a` 里的 `*_72` 引用全部改名为 `*_55`（36 条），再链上 `libicuuc/libicui18n/libicudata.so.55` |
+| ubrk_clone | ICU55 没有（69 才有），shim 里转发到 `ubrk_safeClone_55` |
+| skiko 要的 `_skiko` 后缀 ICU 符号 | shim 补 8 个（`ubrk_setUText`/`u_charDirection`/`u_hasBinaryProperty`/`u_iscntrl`/`u_ispunct`/`u_isWhitespace`/`utext_close`/`utext_openUTF8`） |
+| skia 的 `XML_*`（11 个） | 链 Xenial 的 libexpat.so.1 |
+| Fontconfig | 链 Xenial 的 libfontconfig.so.1.9.0 |
+| GCC 运行库 | 静态 libstdc++ 会引 `arc4random`/`getentropy`（glibc 2.25+ 才有）→ shim 里用 /dev/urandom 兜底；`thread.o` 引 `__nanosleep64` → time64_shim 里转发到 nanosleep |
+
+### 2. 补上漏编的 skiko 子目录源码（关键 bug）
+
+`build_skiko_arm32.sh` 只扫了三个目录根下的 .cc，**漏了 `commonMain/cpp/common/node/RenderNode.cpp` 和 `RenderNodeContext.cpp`**。
+结果 so 里有 27 个 `skiko::node::RenderNode::*` C++ 符号是 UNDEFINED —— 一调 Compose 的 Shadow/RenderNode 就 `NoSuchMethodError`。
+补编这 2 个文件（`tools/skiko_arm32/build_skiko_sub_arm32.sh`），并把链接改成 `-Wl,--start-group ... --end-group`，UNDEFINED 的 C++ 符号从 34 → 2（只剩 2 个 `_ZGTt*` 是 C++20 sized-delete 事务克隆，weak undef，没事）。
+
+### 3. 链接参数
+
+```
+-Wl,--version-script=skiko_arm32_exports.txt   # 只导出 Java_* / JNI_OnLoad，避免和 app 的符号打架（导出 1005 个）
+-Wl,--disable-new-dtags -Wl,-rpath,'$ORIGIN'   # 用 DT_RPATH 而不是 RUNPATH：libfontconfig→freetype→png 这种传递依赖也要能在 $ORIGIN 找到
+```
+产物 11.6MB，1003 个 JNI 符号，GLIBC 最高 2.17。
+
+### 4. 真机验证（X7，arm32 JRE17 + 2.23 的 ld-linux）
+
+在 X7 上用 `/userdisk/armhf223/armlibs/lib/ld-linux-armhf.so.3 --library-path ...` 跑 JRE17 arm32 的 java，
+`-Dskiko.library.path=<dir>` 指向放 skiko 的目录，能画：
+`Surface.makeRasterN32Premul(960,266)` → 画矩形 + 中文文字（DroidSansFallback.ttf）→ PNG 正常出来（图见 `_work/noof/skarmtest/out3.png`），
+`measureTextWidth("…你好")=217`、`families=2`，说明 HarfBuzz 排版 + FreeType 光栅 + ICU 断词都活了。
+（**必须**设 `FONTCONFIG_FILE=./fonts.conf`，否则 fontconfig 报 "Cannot load default config file" 且文字不出现。）
+
+### 5. skiko 的 Kotlin 侧要改 OsArch
+
+skiko 原版 `hostArch` 只认 `aarch64`/`x86_64`，`os.arch=arm` 直接 `throw Error("Unknown arch arm")`。
+用 kotlinc 单编一份 `OsArch_jvmKt.class`（`skiko_kpatch/`，hostArch 放宽到 arm/armv7l/armv6l/armv8l，hostId 定 `linux-arm32`），
+把原 jar 里那个 class 替换掉 → `arm32jar/skiko-awt-arm32-0.150.1.jar`。`java -Dos.arch=arm` 实测 hostId=linux-arm32。
+
+### 6. 第一个 arm32 AMR 打出来了
+
+`tools/build_arm32_amr.py` → `dist/rwx_arm32_v0.0.14.amr`（160MB）。
+内容：`of_game/bin/game_arm32`（arm32 launcher）+ 内嵌 arm32 JRE17（libjvm 打过去掉 GLIBC_2.27 的补丁）+ JVM17 的 desktop/core/mod-api/ui/area-control class + 99 个依赖 jar + `libskiko-linux-arm32.so` + X11/GL 桩 + Xenial 的 fontconfig/freetype/icu55/png12/zlib/expat/libstdc++6 + assets/fonts。
+**manifest 去掉了 `gpu.gles2`**（CV1826 没 GPU，带这个会被宿主拦在能力提示页）。
+launcher 里加了 `-Dskiko.library.path=<share>/lib` 和 `-Dskiko.data.path=/tmp/rwxtmp/skiko`。
+
+**还没验的**：这个 AMR 在真机（CV1826）上的完整启动——手里没有 armv7 真机，只在 X7 上验证了 skiko+JRE17 这条路。
+
+### 7. 清理了 15GB 磁盘
+
+删了重复的旧 AMR（`_work/rwx-youdao-x7-v0.0.*`、`_work/mindustry-youdao-x7-v0.0.*` 各 3 个，与 `安装包/`、`rwx-port/dist/` 里同 md5）、
+中间链接的 `sk_v7..v19.so`、下载的源包、已解压的 tar（gradle98.zip / JDK25 tar.gz / pen-tools-ALL.zip / rwx_full.tgz / jre17arm.tgz 等）、
+`noof_branch/build/skia_arm32`（打包中转，可随时重打）、`_work/noof/skarmtest`、skiko_ext。  `df`: 5.7G → 15G 可用。
